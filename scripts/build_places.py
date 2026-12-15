@@ -16,8 +16,6 @@ import math
 import sys
 from pathlib import Path
 
-import shapely
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from routing.geo.names import normalise_place, strip_census_suffix
@@ -32,6 +30,8 @@ def _miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * 3958.76 * math.asin(math.sqrt(h))
 
 
+DOWNTOWN_RADIUS_MI = 30.0
+
 GEONAMES_CA_ADMIN = {
     "01": "AB", "02": "BC", "03": "MB", "04": "NB", "05": "NL", "07": "NS", "08": "ON",
     "09": "PE", "10": "QC", "11": "SK", "12": "YT", "13": "NT", "14": "NU",
@@ -40,13 +40,15 @@ OUT = Path(__file__).resolve().parent.parent / "data"
 
 
 def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
-    """Census incorporated places/CDPs are authoritative for *which* town a name means.
+    """Census places decide *which* town a name means; GeoNames says *where downtown is*.
 
-    GeoNames populations are unreliable for picking among homonyms (it lists a hamlet
-    near Lancaster as bigger than Geneva, OH), so it only:
-      * fills names the Census doesn't have (hamlets, Canada);
-      * replaces a Census point that falls in water (Corpus Christi's internal point
-        is in the bay) with the nearest same-name GeoNames point within 15 miles.
+    * The Census picks the town: GeoNames populations are unreliable for homonyms
+      (it lists a hamlet near Lancaster as bigger than Geneva, OH).
+    * The coordinate comes from the same-name GeoNames point nearest the Census
+      internal point, within 30 miles. Census internal points can be far from
+      anything routable: in the bay for Corpus Christi, in the mountains for
+      Anchorage's 1,700 square miles.
+    * Names the Census lacks (hamlets, Canada) come from GeoNames, biggest first.
     """
     census: dict[tuple[str, str], tuple[float, float]] = {}
     with open(places_txt, encoding="utf-8") as fh:
@@ -73,18 +75,15 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
                         (float(f[4]), float(f[5]), int(f[14] or 0))
                     )
 
-    land = shapely.from_wkb((OUT / "us_boundary.wkb").read_bytes())
-    shapely.prepare(land)
     best: dict[tuple[str, str], tuple[float, float, int, str]] = {}
     for key, (lat, lon) in census.items():
-        point = (lat, lon, 0, "census")
-        if not shapely.contains_xy(land, lon, lat):
-            near = [(_miles(lat, lon, g[0], g[1]), g) for g in geonames.get(key, ())]
-            near = [n for n in near if n[0] <= 15]
-            if near:
-                g = min(near)[1]
-                point = (g[0], g[1], g[2], "geonames")
-        best[key] = point
+        near = [(_miles(lat, lon, g[0], g[1]), g) for g in geonames.get(key, ())]
+        near = [n for n in near if n[0] <= DOWNTOWN_RADIUS_MI]
+        if near:
+            g = min(near)[1]
+            best[key] = (g[0], g[1], g[2], "census+geonames")
+        else:
+            best[key] = (lat, lon, 0, "census")
     for key, cands in geonames.items():
         if key not in best:
             g = max(cands, key=lambda c: c[2])

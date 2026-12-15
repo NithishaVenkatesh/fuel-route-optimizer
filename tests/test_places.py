@@ -90,6 +90,7 @@ def test_coastal_city_point_is_downtown_not_in_the_bay(idx):
         ("Geneva", "OH", 41.80, -80.95),  # not the hamlet near Lancaster
         ("Cottondale", "AL", 33.19, -87.46),  # not the one near Dothan
         ("Corpus Christi", "TX", 27.80, -97.40),
+        ("Anchorage", "AK", 61.218, -149.90),  # downtown, not the municipality's centroid
     ],
 )
 def test_homonyms_resolve_to_the_real_town(idx, city, state, lat, lon):
