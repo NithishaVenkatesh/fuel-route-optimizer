@@ -149,5 +149,7 @@ def _gap(nodes: list[_Node], succ: list[list[int]], capacity: float) -> Infeasib
             reachable.update(succ[i])
     last = max(reachable)
     start = max(nodes[last].pos, 0.0)
-    after = [nd.pos for nd in nodes[last + 1 :] if nd.pos > start + EPS]
+    # The stretch with no usable fuel ends at the next station that is meaningfully
+    # further along (stations at ~the same mile are the ones we couldn't reach).
+    after = [nd.pos for nd in nodes[last + 1 : -1] if nd.pos > start + 0.05]
     return Infeasible(start, after[0] if after else nodes[-1].pos)
