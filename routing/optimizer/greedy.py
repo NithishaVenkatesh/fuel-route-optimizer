@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from .types import EPS, Candidate, Infeasible, Plan, Purchase
+from .types import EPS, Candidate, Infeasible, Plan, Purchase, visit_order
 
 
 class _RangeMin:
@@ -58,7 +58,7 @@ def plan_on_route(
 
     real = sorted(
         (c for c in candidates if -EPS <= c.position_mi <= route_mi + EPS),
-        key=lambda c: (c.position_mi, c.price, c.key),
+        key=visit_order,
     )
     # Node 0: free virtual station; nodes 1..n: stations; node n+1: destination.
     pos = [start_fuel_mi - capacity_mi] + [c.position_mi for c in real] + [route_mi]

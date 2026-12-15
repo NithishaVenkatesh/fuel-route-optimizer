@@ -1,0 +1,153 @@
+"""Exact refuelling plan when stations sit off the route.
+
+Using a station d miles off the route costs a 2d round trip, and only if you stop
+there. The distance between consecutive stops i -> j is therefore
+    dist(i, j) = (pos_j - pos_i) + d_i + d_j
+which is no longer a simple line, so the section 2.4 greedy does not apply.
+
+Khuller, Malekian & Mestre (TALG 2011) section 2.1 solves the general case. Lemma 2.1:
+for a fixed sequence of stops, fill up at u if the next stop is pricier, otherwise
+buy just enough to reach it. So you arrive at a stop either empty, or with
+U - dist(w, u) left after filling up at some cheaper w. That gives a finite state
+space: (stop, where the last fill-up happened). We run the DP over it, optionally
+with a cap on the number of stops (the paper's Delta).
+
+Start fuel: a free virtual station placed (U - start) before the origin.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .types import EPS, Candidate, Infeasible, Plan, Purchase, visit_order
+
+EMPTY = -1  # "arrived with an empty tank"
+
+
+@dataclass(frozen=True, slots=True)
+class _Node:
+    pos: float
+    detour: float
+    price: float
+    candidate: Candidate | None
+
+
+def plan_with_detours(
+    candidates: Sequence[Candidate],
+    route_mi: float,
+    capacity_mi: float,
+    start_fuel_mi: float,
+    max_stops: int | None = None,
+) -> Plan:
+    if not 0 <= start_fuel_mi <= capacity_mi + EPS:
+        raise ValueError("start fuel must be between 0 and capacity")
+    if max_stops is not None and max_stops < 0:
+        raise ValueError("max_stops must be >= 0")
+    usable = sorted(
+        (
+            c
+            for c in candidates
+            if -EPS <= c.position_mi <= route_mi + EPS and 2 * c.detour_mi < capacity_mi
+        ),
+        key=visit_order,
+    )
+    nodes = (
+        [_Node(start_fuel_mi - capacity_mi, 0.0, 0.0, None)]
+        + [_Node(c.position_mi, c.detour_mi, c.price, c) for c in usable]
+        + [_Node(route_mi, 0.0, -math.inf, None)]
+    )
+    n = len(nodes)
+    t = n - 1
+    U = capacity_mi
+
+    def dist(i: int, j: int) -> float:
+        return nodes[j].pos - nodes[i].pos + nodes[i].detour + nodes[j].detour
+
+    # Successors within one tank, and for each node the cheaper predecessors it can be
+    # reached from on a full tank (these define the "arrived with fuel" states).
+    succ: list[list[int]] = [[] for _ in range(n)]
+    for i in range(n - 1):
+        for j in range(i + 1, n):
+            if nodes[j].pos - nodes[i].pos > U + EPS:
+                break
+            if dist(i, j) <= U + EPS:
+                succ[i].append(j)
+    arrive_from: list[list[int]] = [[EMPTY] for _ in range(n)]
+    for i in range(n - 1):
+        for j in succ[i]:
+            if j != t and nodes[i].price < nodes[j].price:
+                arrive_from[j].append(i)
+
+    bounded = max_stops is not None
+    budget = max_stops if max_stops is not None else 0
+    INF = math.inf
+    # best[(u, w, q)]: cheapest spend (price * miles) from u to t, having arrived at u
+    # with fuel left over from a fill-up at w (EMPTY = none), using at most q more stops.
+    best: dict[tuple[int, int, int], float] = {}
+    choice: dict[tuple[int, int, int], tuple[int, float]] = {}
+
+    def fuel_on_arrival(u: int, w: int) -> float:
+        return 0.0 if w == EMPTY else U - dist(w, u)
+
+    for u in range(n - 2, -1, -1):
+        for w in arrive_from[u]:
+            g = fuel_on_arrival(u, w)
+            # Unbounded: a single dummy budget 0 that is never decremented.
+            for q in range(budget + 1) if bounded else (0,):
+                stops_here = 1 if bounded and u != 0 else 0  # the virtual start is free
+                if q < stops_here:
+                    continue
+                rest = q - stops_here
+                top, pick = INF, (t, 0.0)
+                for v in succ[u]:
+                    d = dist(u, v)
+                    if v == t:
+                        buy = max(0.0, d - g)
+                        cand = buy * nodes[u].price
+                    elif nodes[v].price <= nodes[u].price:
+                        if g > d + EPS:
+                            continue  # would arrive non-empty without a fill-up: not canonical
+                        buy = d - g
+                        sub = best.get((v, EMPTY, rest), INF)
+                        cand = buy * nodes[u].price + sub
+                    else:
+                        buy = U - g
+                        sub = best.get((v, u, rest), INF)
+                        cand = buy * nodes[u].price + sub
+                    if cand < top - 1e-12:
+                        top, pick = cand, (v, buy)
+                if top < INF:
+                    best[(u, w, q)] = top
+                    choice[(u, w, q)] = pick
+
+    start_key = (0, EMPTY, budget)
+    if start_key not in best:
+        raise _gap(nodes, succ, U)
+
+    purchases: list[Purchase] = []
+    u, w, q = start_key
+    while u != t:
+        v, buy = choice[(u, w, q)]
+        station = nodes[u].candidate
+        if station is not None and buy > EPS:
+            purchases.append(Purchase(candidate=station, miles=buy))
+        if bounded and u != 0:
+            q -= 1
+        if v == t:
+            break
+        w = u if nodes[v].price > nodes[u].price else EMPTY
+        u = v
+    return Plan(purchases=purchases, route_mi=route_mi, start_fuel_mi=start_fuel_mi)
+
+
+def _gap(nodes: list[_Node], succ: list[list[int]], capacity: float) -> Infeasible:
+    reachable = {0}
+    for i in range(len(nodes)):
+        if i in reachable:
+            reachable.update(succ[i])
+    last = max(reachable)
+    start = max(nodes[last].pos, 0.0)
+    after = [nd.pos for nd in nodes[last + 1 :] if nd.pos > start + EPS]
+    return Infeasible(start, after[0] if after else nodes[-1].pos)

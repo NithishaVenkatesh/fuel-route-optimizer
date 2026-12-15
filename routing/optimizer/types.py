@@ -19,6 +19,18 @@ class Candidate:
     detour_mi: float = 0.0
 
 
+def visit_order(c: Candidate) -> tuple[float, float, int]:
+    """Stations are visited by position; at the same position, pricier first.
+
+    The model visits stations in route order. Only exact ties need a rule, and with
+    real projected positions (floats) they essentially never happen. Pricier-first
+    allows the canonical "buy just enough to reach the cheaper one" move. (The other
+    order can win in contrived cases: fill at a cheap off-road pump, then top up at an
+    on-road one at the same spot.) All solvers and the test oracle share this rule.
+    """
+    return (c.position_mi, -c.price, c.key)
+
+
 @dataclass(frozen=True, slots=True)
 class Purchase:
     candidate: Candidate
