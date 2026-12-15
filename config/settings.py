@@ -20,11 +20,14 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.staticfiles",
     "rest_framework",
+    "drf_spectacular",
     "routing",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "routing.middleware.RequestIdMiddleware",
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.common.CommonMiddleware",
 ]
 
@@ -55,6 +58,10 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     # ?format= is our own parameter (json|html), not DRF content negotiation.
     "URL_FORMAT_OVERRIDE": None,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
+    # Each uncached request can spend provider quota; keep one client from draining it.
+    "DEFAULT_THROTTLE_RATES": {"anon": os.environ.get("THROTTLE_RATE", "60/min")},
 }
 
 # Upstream routing provider (HeiGIT openrouteservice). Base URLs are config, not code:
@@ -89,3 +96,26 @@ else:
             "OPTIONS": {"MAX_ENTRIES": 5000},
         }
     }
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Fuel Route Optimizer",
+    "DESCRIPTION": "Cheapest fuel stops along a US driving route (500 mi range, 10 mpg).",
+    "VERSION": "1.0.0",
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "routing.middleware.RequestIdFilter"}},
+    "formatters": {
+        "plain": {"format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"}
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "plain",
+            "filters": ["request_id"],
+        }
+    },
+    "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
+}

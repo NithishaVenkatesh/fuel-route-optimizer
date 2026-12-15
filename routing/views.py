@@ -5,6 +5,7 @@ from typing import Any
 
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -29,10 +30,22 @@ def _error(status: int, code: str, message: str, **extra: Any) -> Response:
     return Response({"error": {"code": code, "message": message, **extra}}, status=status)
 
 
+_RESPONSES = {
+    200: OpenApiResponse(description="Route, fuel stops and totals"),
+    400: OpenApiResponse(description="Invalid parameters or unknown location"),
+    422: OpenApiResponse(description="Outside the US, no road connection, or no fuel in range"),
+    429: OpenApiResponse(description="Too many requests from this client"),
+    503: OpenApiResponse(description="Routing provider unavailable"),
+}
+_SUMMARY = "Plan the cheapest fuel stops between two US locations"
+
+
 class RouteView(APIView):
+    @extend_schema(parameters=[RouteQuery], responses=_RESPONSES, summary=_SUMMARY)
     def get(self, request: Request) -> Response | HttpResponse:
         return self._handle(request, request.query_params)
 
+    @extend_schema(request=RouteQuery, responses=_RESPONSES, summary=_SUMMARY)
     def post(self, request: Request) -> Response | HttpResponse:
         return self._handle(request, request.data)
 
