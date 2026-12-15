@@ -55,9 +55,24 @@ def test_road_number(text, num):
     assert road_number(text) == num
 
 
-def test_address_roads_skips_exit_and_marker_numbers():
-    assert address_roads("I-81, EXIT 273 & SR-703/SR-292") == ["81", "703", "292"]
-    assert address_roads("I-70, MM 209") == ["70"]
+@pytest.mark.parametrize(
+    ("address", "roads"),
+    [
+        ("I-81, EXIT 273 & SR-703/SR-292", ["81", "703", "292"]),
+        ("I-70, MM 209", ["70"]),
+        ("I-94 EXIT 16", ["94"]),  # no comma between road and exit
+        ("I-75 EXIT 414 & US-41", ["75", "41"]),
+        ("RT 2 & I-65 EXIT 240", ["2", "65"]),
+        ("I-80/I=90, MM 56 EB", ["80", "90"]),  # typo in the sheet
+        ("I-90, EXIT MM29", ["90"]),
+    ],
+)
+def test_address_roads(address, roads):
+    assert address_roads(address) == roads
+
+
+def test_exit_without_comma_is_located(idx):
+    assert idx.locate("OK", "I-44 EXIT 283") is not None
 
 
 def test_exit_matches_both_carriageways_midpoint(idx):

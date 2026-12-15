@@ -23,6 +23,7 @@ from .corridor import haversine_mi
 _ROAD = re.compile(r"\s*(I|US|SR|HWY|CR|[A-Z]{2})\s*(\d+)")
 _EXIT = re.compile(r"\bEXIT\s*(\d+)")
 _MILE = re.compile(r"\b(?:MM|MILE\s*MARKER)\s*(\d+)")
+_STRIP = re.compile(r"\b(?:EXIT|MM|MILE\s*MARKER)\s*[\w.]*")
 MILE_MARKER_TOLERANCE = 5
 CARRIAGEWAY_SPREAD_MI = 3.0  # both sides of one exit are well within this
 
@@ -38,8 +39,9 @@ def address_roads(address: str) -> list[str]:
     """Road numbers named in an address, in order: 'I-81, EXIT 273 & SR-703/SR-292'."""
     out: list[str] = []
     for part in re.split(r"[&,/]", address.upper()):
-        if "EXIT" in part or "MM" in part.split() or "MILE" in part:
-            continue
+        # "I-94 EXIT 16" names the road and the exit in one part: drop the exit or
+        # mile-marker token, keep the road.
+        part = _STRIP.sub(" ", part).replace("=", "-")
         n = road_number(part)
         if n and n not in out:
             out.append(n)
