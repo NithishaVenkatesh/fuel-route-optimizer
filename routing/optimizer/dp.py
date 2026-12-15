@@ -17,6 +17,7 @@ Start fuel: a free virtual station placed (U - start) before the origin.
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -82,42 +83,62 @@ def plan_with_detours(
 
     bounded = max_stops is not None
     budget = max_stops if max_stops is not None else 0
+    qs = range(budget + 1) if bounded else range(1)
     INF = math.inf
-    # best[(u, w, q)]: cheapest spend (price * miles) from u to t, having arrived at u
-    # with fuel left over from a fill-up at w (EMPTY = none), using at most q more stops.
+    # best[(u, w, q)]: cheapest spend (price x miles) from u to t, having arrived at u
+    # with fuel left over from a fill-up at w (EMPTY = none), with at most q more stops.
     best: dict[tuple[int, int, int], float] = {}
     choice: dict[tuple[int, int, int], tuple[int, float]] = {}
 
     def fuel_on_arrival(u: int, w: int) -> float:
         return 0.0 if w == EMPTY else U - dist(w, u)
 
+    # Arriving at u with g in the tank, the three kinds of next hop cost:
+    #   pricier v : (U - g) c(u) + A(v, u)        -> best v does not depend on g
+    #   cheaper v : (d(u,v) - g) c(u) + A(v, 0)   for d(u,v) >= g
+    #               -> suffix-min of d(u,v) c(u) + A(v, 0) over v sorted by d(u,v)
+    #   finish    : max(0, d(u,t) - g) c(u)
+    # so each state is answered in O(log W) instead of O(W).
     for u in range(n - 2, -1, -1):
-        for w in arrive_from[u]:
-            g = fuel_on_arrival(u, w)
-            # Unbounded: a single dummy budget 0 that is never decremented.
-            for q in range(budget + 1) if bounded else (0,):
-                stops_here = 1 if bounded and u != 0 else 0  # the virtual start is free
-                if q < stops_here:
+        cu = nodes[u].price
+        stops_here = 1 if bounded and u != 0 else 0  # the virtual start is free
+        d_t = dist(u, t) if t in succ[u] else None
+        for q in qs:
+            if q < stops_here:
+                continue
+            rest = q - stops_here
+            pricier_best, pricier_v = INF, -1
+            cheaper: list[tuple[float, float, int]] = []  # (d, d*c(u) + A(v,0), v)
+            for v in succ[u]:
+                if v == t:
                     continue
-                rest = q - stops_here
+                d = dist(u, v)
+                if nodes[v].price <= cu:
+                    sub = best.get((v, EMPTY, rest), INF)
+                    if sub < INF:
+                        cheaper.append((d, d * cu + sub, v))
+                else:
+                    sub = best.get((v, u, rest), INF)
+                    if sub < INF and U * cu + sub < pricier_best - 1e-12:
+                        pricier_best, pricier_v = U * cu + sub, v
+            cheaper.sort()
+            dists = [c[0] for c in cheaper]
+            suffix: list[tuple[float, int]] = [(INF, -1)] * (len(cheaper) + 1)
+            for k in range(len(cheaper) - 1, -1, -1):
+                val, v = cheaper[k][1], cheaper[k][2]
+                suffix[k] = (val, v) if val < suffix[k + 1][0] - 1e-12 else suffix[k + 1]
+
+            for w in arrive_from[u]:
+                g = fuel_on_arrival(u, w)
                 top, pick = INF, (t, 0.0)
-                for v in succ[u]:
-                    d = dist(u, v)
-                    if v == t:
-                        buy = max(0.0, d - g)
-                        cand = buy * nodes[u].price
-                    elif nodes[v].price <= nodes[u].price:
-                        if g > d + EPS:
-                            continue  # would arrive non-empty without a fill-up: not canonical
-                        buy = d - g
-                        sub = best.get((v, EMPTY, rest), INF)
-                        cand = buy * nodes[u].price + sub
-                    else:
-                        buy = U - g
-                        sub = best.get((v, u, rest), INF)
-                        cand = buy * nodes[u].price + sub
-                    if cand < top - 1e-12:
-                        top, pick = cand, (v, buy)
+                if d_t is not None:
+                    top, pick = max(0.0, d_t - g) * cu, (t, max(0.0, d_t - g))
+                k = bisect.bisect_left(dists, g - EPS)
+                val, v = suffix[k]
+                if v >= 0 and val - g * cu < top - 1e-12:
+                    top, pick = val - g * cu, (v, max(0.0, dist(u, v) - g))
+                if pricier_v >= 0 and pricier_best - g * cu < top - 1e-12:
+                    top, pick = pricier_best - g * cu, (pricier_v, U - g)
                 if top < INF:
                     best[(u, w, q)] = top
                     choice[(u, w, q)] = pick
