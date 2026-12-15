@@ -43,3 +43,14 @@ def test_throttle_kicks_in(client, monkeypatch):
 def test_responses_are_gzipped_when_asked(client):
     r = client.get("/api/schema", HTTP_ACCEPT="application/json", HTTP_ACCEPT_ENCODING="gzip")
     assert r["Content-Encoding"] == "gzip"
+
+
+def test_readyz_reports_missing_key(client, settings, monkeypatch):
+    from routing import readiness
+
+    monkeypatch.setattr(readiness, "_ready", True)
+    settings.ORS_API_KEY = ""
+    r = client.get("/readyz")
+    assert r.status_code == 503 and "ORS_API_KEY" in r.json()["reason"]
+    settings.ORS_API_KEY = "k"
+    assert client.get("/readyz").status_code == 200

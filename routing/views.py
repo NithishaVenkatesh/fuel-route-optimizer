@@ -26,6 +26,22 @@ def healthz(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"status": "ok"})
 
 
+def readyz(request: HttpRequest) -> JsonResponse:
+    """Readiness probe: data loaded and the provider key configured."""
+    from django.conf import settings
+
+    from routing.readiness import is_ready, warm_up
+
+    if not is_ready():
+        try:
+            warm_up()
+        except (OSError, ValueError) as exc:
+            return JsonResponse({"status": "not ready", "reason": str(exc)}, status=503)
+    if not settings.ORS_API_KEY:
+        return JsonResponse({"status": "not ready", "reason": "ORS_API_KEY is not set"}, status=503)
+    return JsonResponse({"status": "ready"})
+
+
 def _error(status: int, code: str, message: str, **extra: Any) -> Response:
     return Response({"error": {"code": code, "message": message, **extra}}, status=status)
 
