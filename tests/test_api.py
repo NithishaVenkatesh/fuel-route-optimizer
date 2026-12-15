@@ -191,11 +191,13 @@ def test_outside_usa_is_422(client, make_planner):
 
 def test_unfillable_gap_is_422_with_location(client, make_planner):
     make_planner()
-    r = get(client, start=START, finish="44.9,-90.0", start_fuel=0, corridor_mi=0.25, max_stops=1)
+    # Start empty at 41N: the next station is at 43N, ~138 mi away, far past the reserve.
+    r = get(client, start="41.0,-90.0", finish=FINISH, start_fuel=0)
     assert r.status_code == 422
     err = r.json()["error"]
     assert err["code"] == "no_fuel_in_range"
-    assert "gap_start_mi" in err
+    assert err["gap_start_mi"] == 0
+    assert err["gap_end_mi"] == pytest.approx(138, abs=2)
 
 
 def test_no_drivable_route_is_422(client, make_planner):
@@ -242,3 +244,14 @@ def test_no_input_causes_a_500(client, make_planner, start, finish, fuel):
         params["start_fuel"] = fuel
     r = get(client, **params)
     assert r.status_code in (200, 400, 422, 503)
+
+
+def test_stop_cap_too_low_says_how_many_are_needed(client, make_planner):
+    make_planner()
+    r = get(client, start=START, finish=FINISH, start_fuel=0, max_stops=1)
+    assert r.status_code == 422
+    err = r.json()["error"]
+    assert err["code"] == "max_stops_too_low"
+    assert err["min_stops_needed"] == 2
+    ok = get(client, start=START, finish=FINISH, start_fuel=0, max_stops=2)
+    assert ok.status_code == 200 and len(ok.json()["fuel_stops"]) <= 2

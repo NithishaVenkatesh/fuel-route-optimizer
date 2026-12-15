@@ -12,7 +12,7 @@ from routing.data.stations import StationStore
 from routing.geo.corridor import match_stations
 from routing.geo.endpoints import Point
 from routing.optimizer.dp import plan_with_detours
-from routing.optimizer.types import Candidate, Plan
+from routing.optimizer.types import Candidate, Infeasible, Plan, TooFewStops
 from routing.upstream.ors import Route
 
 from .routes import CallLog, RouteService
@@ -114,15 +114,35 @@ class Planner:
         # Without it no off-road station at the origin is reachable from a dry tank.
         reserve_mi = min(2 * req.corridor_mi * self.detour_circuity, self.vehicle.range_mi)
         start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
-        plan = plan_with_detours(
-            cands, route.distance_mi, self.vehicle.range_mi, start_fuel_mi, req.max_stops
-        )
+        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops)
         timings["optimise"] = _ms(t3)
 
         trip = self._account(a, b, route, plan, m.station, len(cands), log, start_fuel_mi)
         timings["total"] = _ms(t0)
         trip.timings_ms = timings
         return trip
+
+    def _optimise(
+        self, cands: list[Candidate], route_mi: float, start_fuel_mi: float, max_stops: int | None
+    ) -> Plan:
+        cap = self.vehicle.range_mi
+        try:
+            return plan_with_detours(cands, route_mi, cap, start_fuel_mi, max_stops)
+        except Infeasible:
+            if max_stops is None:
+                raise
+        # Infeasible under the cap. If it's infeasible outright, that gap is the real
+        # answer; otherwise find the smallest cap that works (binary search).
+        free = plan_with_detours(cands, route_mi, cap, start_fuel_mi)
+        lo, hi = max_stops + 1, max(len(free.purchases), max_stops + 1)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            try:
+                plan_with_detours(cands, route_mi, cap, start_fuel_mi, mid)
+                hi = mid
+            except Infeasible:
+                lo = mid + 1
+        raise TooFewStops(max_stops, lo)
 
     def _account(
         self,

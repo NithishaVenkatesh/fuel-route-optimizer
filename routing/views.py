@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from routing import wiring
 from routing.geo.endpoints import LocationError, OutsideUSA
-from routing.optimizer.types import Infeasible
+from routing.optimizer.types import Infeasible, TooFewStops
 from routing.presenters import trip_to_json
 from routing.serializers import RouteQuery
 from routing.services.planner import TripRequest
@@ -93,6 +93,8 @@ class RouteView(APIView):
                 gap_start_mi=round(e.gap_start_mi, 1),
                 gap_end_mi=round(e.gap_end_mi, 1),
             )
+        except TooFewStops as e:
+            return _error(422, "max_stops_too_low", str(e), min_stops_needed=e.needed)
         except (NoRoute, PointNotRoutable) as e:
             return _error(422, "no_drivable_route", str(e))
         except RouteTooLong as e:

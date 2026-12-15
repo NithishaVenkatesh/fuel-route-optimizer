@@ -63,3 +63,14 @@ class Infeasible(Exception):
         super().__init__(f"no fuel available between mile {gap_start_mi:.1f} and {gap_end_mi:.1f}")
         self.gap_start_mi = gap_start_mi
         self.gap_end_mi = gap_end_mi
+
+
+class TooFewStops(Exception):
+    """The trip is possible, just not within the requested number of stops."""
+
+    def __init__(self, max_stops: int, needed: int) -> None:
+        super().__init__(
+            f"no plan with at most {max_stops} stop(s); this trip needs at least {needed}"
+        )
+        self.max_stops = max_stops
+        self.needed = needed
