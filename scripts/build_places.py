@@ -12,12 +12,25 @@ from __future__ import annotations
 
 import csv
 import gzip
+import math
 import sys
 from pathlib import Path
+
+import shapely
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from routing.geo.names import normalise_place, strip_census_suffix
+
+
+def _miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    h = (
+        math.sin((p2 - p1) / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * 3958.76 * math.asin(math.sqrt(h))
+
 
 GEONAMES_CA_ADMIN = {
     "01": "AB", "02": "BC", "03": "MB", "04": "NB", "05": "NL", "07": "NS", "08": "ON",
@@ -27,23 +40,22 @@ OUT = Path(__file__).resolve().parent.parent / "data"
 
 
 def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
-    best: dict[tuple[str, str], tuple[float, float, int, str]] = {}
+    """Census incorporated places/CDPs are authoritative for *which* town a name means.
 
-    def offer(key: tuple[str, str], lat: float, lon: float, pop: int, src: str) -> None:
-        cur = best.get(key)
-        # GeoNames wins: its point is the town centre. The Census "internal point"
-        # can sit in a bay (Corpus Christi, Portland ME), which is neither on land
-        # nor routable. Within a source the bigger place wins.
-        rank = (src == "geonames", pop)
-        if cur is None or rank > (cur[3] == "geonames", cur[2]):
-            best[key] = (lat, lon, pop, src)
-
+    GeoNames populations are unreliable for picking among homonyms (it lists a hamlet
+    near Lancaster as bigger than Geneva, OH), so it only:
+      * fills names the Census doesn't have (hamlets, Canada);
+      * replaces a Census point that falls in water (Corpus Christi's internal point
+        is in the bay) with the nearest same-name GeoNames point within 15 miles.
+    """
+    census: dict[tuple[str, str], tuple[float, float]] = {}
     with open(places_txt, encoding="utf-8") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
             r = {k.strip(): v.strip() for k, v in r.items()}
-            name = normalise_place(strip_census_suffix(r["NAME"]))
-            offer((name, r["USPS"]), float(r["INTPTLAT"]), float(r["INTPTLONG"]), 0, "census")
+            key = (normalise_place(strip_census_suffix(r["NAME"])), r["USPS"])
+            census.setdefault(key, (float(r["INTPTLAT"]), float(r["INTPTLONG"])))
 
+    geonames: dict[tuple[str, str], list[tuple[float, float, int]]] = {}
     for path, country in ((us_txt, "US"), (ca_txt, "CA")):
         with open(path, encoding="utf-8") as fh:
             for line in fh:
@@ -53,12 +65,30 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
                 state = f[10] if country == "US" else GEONAMES_CA_ADMIN.get(f[10])
                 if not state:
                     continue
-                pop = int(f[14] or 0)
                 names = {f[1], f[2]}
                 # "Greater Sudbury" is what the fuel sheet calls "Sudbury".
                 names |= {n[len("Greater ") :] for n in names if n.startswith("Greater ")}
                 for nm in names:
-                    offer((normalise_place(nm), state), float(f[4]), float(f[5]), pop, "geonames")
+                    geonames.setdefault((normalise_place(nm), state), []).append(
+                        (float(f[4]), float(f[5]), int(f[14] or 0))
+                    )
+
+    land = shapely.from_wkb((OUT / "us_boundary.wkb").read_bytes())
+    shapely.prepare(land)
+    best: dict[tuple[str, str], tuple[float, float, int, str]] = {}
+    for key, (lat, lon) in census.items():
+        point = (lat, lon, 0, "census")
+        if not shapely.contains_xy(land, lon, lat):
+            near = [(_miles(lat, lon, g[0], g[1]), g) for g in geonames.get(key, ())]
+            near = [n for n in near if n[0] <= 15]
+            if near:
+                g = min(near)[1]
+                point = (g[0], g[1], g[2], "geonames")
+        best[key] = point
+    for key, cands in geonames.items():
+        if key not in best:
+            g = max(cands, key=lambda c: c[2])
+            best[key] = (g[0], g[1], g[2], "geonames")
 
     with gzip.open(OUT / "places.csv.gz", "wt", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)

@@ -82,3 +82,16 @@ def test_coastal_city_point_is_downtown_not_in_the_bay(idx):
     # The Census internal point for Corpus Christi is out in the bay (-97.17).
     p = idx.city("Corpus Christi", "TX")
     assert p.lon == pytest.approx(-97.40, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    ("city", "state", "lat", "lon"),
+    [
+        ("Geneva", "OH", 41.80, -80.95),  # not the hamlet near Lancaster
+        ("Cottondale", "AL", 33.19, -87.46),  # not the one near Dothan
+        ("Corpus Christi", "TX", 27.80, -97.40),
+    ],
+)
+def test_homonyms_resolve_to_the_real_town(idx, city, state, lat, lon):
+    p = idx.city(city, state)
+    assert (p.lat, p.lon) == pytest.approx((lat, lon), abs=0.1)
