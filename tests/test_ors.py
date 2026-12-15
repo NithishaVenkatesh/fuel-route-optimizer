@@ -162,3 +162,19 @@ def test_key_never_logged(client, caplog):
     with caplog.at_level(logging.DEBUG), pytest.raises(Unavailable):
         client.route([(41.8, -87.6), (39.7, -86.1)])
     assert KEY not in caplog.text
+
+
+def test_configured_endpoint_matches_the_response_format_we_parse(settings):
+    # The client decodes an encoded polyline from the /json endpoint; /geojson returns
+    # a FeatureCollection with no "routes" key and every request would fail.
+    assert settings.ORS_DIRECTIONS_URL.rstrip("/").endswith("/driving-car/json")
+    assert settings.ORS_GEOCODE_URL.rstrip("/").endswith("/pelias/v1/search")
+
+
+@respx.mock
+def test_geojson_shaped_response_is_reported_not_crashing(client):
+    respx.post(DIRECTIONS).mock(
+        return_value=httpx.Response(200, json={"type": "FeatureCollection", "features": []})
+    )
+    with pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])

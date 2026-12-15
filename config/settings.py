@@ -69,7 +69,7 @@ REST_FRAMEWORK = {
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
 ORS_DIRECTIONS_URL = os.environ.get(
     "ORS_DIRECTIONS_URL",
-    "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson",
+    "https://api.heigit.org/openrouteservice/v2/directions/driving-car/json",
 )
 ORS_GEOCODE_URL = os.environ.get("ORS_GEOCODE_URL", "https://api.heigit.org/pelias/v1/search")
 ORS_TIMEOUT_S = float(os.environ.get("ORS_TIMEOUT_S", "10"))
