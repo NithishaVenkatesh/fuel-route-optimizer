@@ -1,0 +1,164 @@
+import json
+import logging
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from routing.upstream import polyline
+from routing.upstream.ors import (
+    NoRoute,
+    OrsClient,
+    PointNotRoutable,
+    RouteTooLong,
+    Unavailable,
+)
+
+FIX = Path(__file__).parent / "fixtures"
+DIRECTIONS = "https://ors.test/v2/directions/driving-car/json"
+GEOCODE = "https://ors.test/pelias/v1/search"
+KEY = "test-key-123"
+
+
+@pytest.fixture
+def client():
+    c = OrsClient(KEY, DIRECTIONS, GEOCODE, timeout_s=1.0, retry_base_s=0.0)
+    yield c
+    c.close()
+
+
+def ors_error(code, message, status=404):
+    return httpx.Response(status, json={"error": {"code": code, "message": message}})
+
+
+def test_polyline_reference_example():
+    lat, lon = polyline.decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+    assert lat.tolist() == pytest.approx([38.5, 40.7, 43.252])
+    assert lon.tolist() == pytest.approx([-120.2, -120.95, -126.453])
+
+
+@pytest.mark.parametrize("bad", ["_p~iF~ps|U_ulL", "_p~iF", "\x01\x02"])
+def test_polyline_rejects_garbage(bad):
+    with pytest.raises(ValueError):
+        polyline.decode(bad)
+
+
+@respx.mock
+def test_route_decodes_real_response(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    call = respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
+    r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)])
+    assert r.distance_mi == pytest.approx(185.3, abs=0.2)
+    assert r.lat[0] == pytest.approx(41.878, abs=0.01)
+    assert r.lat[-1] == pytest.approx(39.768, abs=0.01)
+    req = call.calls.last.request
+    assert req.headers["Authorization"] == KEY
+    sent = json.loads(req.content)
+    assert sent["coordinates"][0] == [-87.6298, 41.8781]  # lon,lat order on the wire
+    assert sent["instructions"] is False
+
+
+@respx.mock
+def test_unroutable_point_names_the_coordinate(client):
+    respx.post(DIRECTIONS).mock(
+        return_value=ors_error(
+            2010,
+            "Could not find routable point within a radius of 350.0 meters "
+            "of specified coordinate 1: -87.0 43.5.",
+        )
+    )
+    with pytest.raises(PointNotRoutable) as err:
+        client.route([(41.0, -87.0), (43.5, -87.0)])
+    assert err.value.index == 1
+
+
+@respx.mock
+def test_no_route_and_too_long(client):
+    respx.post(DIRECTIONS).mock(
+        side_effect=[ors_error(2009, "Route could not be found"), ors_error(2004, "too far", 400)]
+    )
+    with pytest.raises(NoRoute):
+        client.route([(21.3, -157.8), (47.6, -122.3)])
+    with pytest.raises(RouteTooLong):
+        client.route([(24.5, -81.8), (61.2, -149.9)])
+
+
+@respx.mock
+def test_429_is_retried_once_then_succeeds(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    route = respx.post(DIRECTIONS).mock(
+        side_effect=[
+            httpx.Response(429, headers={"retry-after": "0"}),
+            httpx.Response(200, json=body),
+        ]
+    )
+    client.route([(41.8, -87.6), (39.7, -86.1)])
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_persistent_5xx_becomes_unavailable_after_one_retry(client):
+    route = respx.post(DIRECTIONS).mock(return_value=httpx.Response(502))
+    with pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_timeout_becomes_unavailable(client):
+    respx.post(DIRECTIONS).mock(side_effect=httpx.ReadTimeout("slow"))
+    with pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])
+
+
+@respx.mock
+def test_bad_key_is_unavailable_and_not_retried(client):
+    route = respx.post(DIRECTIONS).mock(
+        return_value=httpx.Response(403, json={"error": "Access denied"})
+    )
+    with pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_html_error_page_is_handled(client):
+    # The retired api.openrouteservice.org host answers 410 with an HTML page.
+    respx.post(DIRECTIONS).mock(return_value=httpx.Response(410, text="<html>Deprecated</html>"))
+    with pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])
+
+
+@respx.mock
+def test_rate_limit_header_is_recorded(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    respx.post(DIRECTIONS).mock(
+        return_value=httpx.Response(200, json=body, headers={"x-ratelimit-remaining": "1234"})
+    )
+    client.route([(41.8, -87.6), (39.7, -86.1)])
+    assert client.rate_remaining["directions"] == 1234
+
+
+@respx.mock
+def test_geocode(client):
+    body = json.loads((FIX / "pelias_white_house.json").read_text())
+    call = respx.get(GEOCODE).mock(return_value=httpx.Response(200, json=body))
+    hit = client.geocode("1600 Pennsylvania Ave NW, Washington, DC")
+    assert hit and hit.lat == pytest.approx(38.8975, abs=0.001)
+    assert hit.country == "USA"
+    assert call.calls.last.request.url.params["boundary.country"] == "US"
+
+
+@respx.mock
+def test_geocode_no_result(client):
+    respx.get(GEOCODE).mock(return_value=httpx.Response(200, json={"features": []}))
+    assert client.geocode("zzzz qqqq") is None
+
+
+@respx.mock
+def test_key_never_logged(client, caplog):
+    respx.post(DIRECTIONS).mock(return_value=httpx.Response(500))
+    with caplog.at_level(logging.DEBUG), pytest.raises(Unavailable):
+        client.route([(41.8, -87.6), (39.7, -86.1)])
+    assert KEY not in caplog.text

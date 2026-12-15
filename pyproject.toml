@@ -5,6 +5,7 @@ requires-python = ">=3.13"
 dependencies = [
     "django>=6.1,<6.2",
     "djangorestframework>=3.18.3",
+    "httpx>=0.29.0",
     "numpy>=2.5.5",
     "pyproj>=3.8.0",
     "shapely>=2.2.0",
@@ -18,6 +19,7 @@ dev = [
     "pyshp>=3.2.0",
     "pytest>=9.2.0",
     "pytest-django>=4.14.0",
+    "respx>=0.23.1",
     "ruff>=0.17.7",
     "types-shapely>=2.2.0.20261204",
 ]

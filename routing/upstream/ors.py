@@ -1,0 +1,186 @@
+"""Client for the HeiGIT openrouteservice directions and Pelias geocoding APIs.
+
+One persistent httpx.Client per process (connection reuse avoids a TLS handshake
+per request). Every call has a timeout. 429 and 5xx are retried once with jitter;
+everything else maps to a typed error the API layer turns into a status code.
+The API key travels in the Authorization header and is never logged.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+import numpy as np
+import numpy.typing as npt
+
+from . import polyline
+
+log = logging.getLogger(__name__)
+METERS_PER_MILE = 1609.344
+
+
+class UpstreamError(Exception):
+    """Base class for routing-provider failures."""
+
+
+class Unavailable(UpstreamError):
+    """Provider down, timing out, rate limiting us, or misconfigured (HTTP 503)."""
+
+
+class PointNotRoutable(UpstreamError):
+    """No road within the snapping radius of an input point (ORS 2010)."""
+
+    def __init__(self, index: int, message: str) -> None:
+        super().__init__(message)
+        self.index = index
+
+
+class NoRoute(UpstreamError):
+    """Points are routable but not connected by road, e.g. Hawaii (ORS 2009)."""
+
+
+class RouteTooLong(UpstreamError):
+    """Route exceeds the provider's distance limit (ORS 2004)."""
+
+
+@dataclass(frozen=True)
+class Route:
+    lat: npt.NDArray[np.float64]
+    lon: npt.NDArray[np.float64]
+    distance_mi: float
+    duration_s: float
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class GeocodeHit:
+    lat: float
+    lon: float
+    label: str
+    country: str
+
+
+@dataclass
+class OrsClient:
+    api_key: str
+    directions_url: str
+    geocode_url: str
+    timeout_s: float = 10.0
+    transport: httpx.BaseTransport | None = None
+    retry_base_s: float = 0.4
+    rate_remaining: dict[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._http = httpx.Client(
+            timeout=httpx.Timeout(self.timeout_s, connect=3.0),
+            headers={"Authorization": self.api_key, "Accept-Encoding": "gzip"},
+            transport=self.transport,
+        )
+
+    def close(self) -> None:
+        self._http.close()
+
+    # -- directions -------------------------------------------------------
+    def route(self, points: list[tuple[float, float]]) -> Route:
+        """points: [(lat, lon), ...] start, optional vias, finish."""
+        body = {
+            "coordinates": [[lon, lat] for lat, lon in points],
+            "instructions": False,
+            "elevation": False,
+            "geometry_simplify": False,
+        }
+        data = self._send("POST", self.directions_url, json=body, kind="directions")
+        routes = data.get("routes") or []
+        if not routes:
+            raise Unavailable("router returned no routes")
+        r = routes[0]
+        lat, lon = polyline.decode(r["geometry"])
+        summary = r.get("summary", {})
+        warnings = [w.get("message", "") for w in r.get("warnings", [])]
+        return Route(
+            lat=lat,
+            lon=lon,
+            distance_mi=float(summary.get("distance", 0.0)) / METERS_PER_MILE,
+            duration_s=float(summary.get("duration", 0.0)),
+            warnings=warnings,
+        )
+
+    # -- geocoding --------------------------------------------------------
+    def geocode(self, text: str) -> GeocodeHit | None:
+        params = {"text": text, "size": 1, "boundary.country": "US"}
+        data = self._send("GET", self.geocode_url, params=params, kind="geocode")
+        feats = data.get("features") or []
+        if not feats:
+            return None
+        f = feats[0]
+        lon, lat = f["geometry"]["coordinates"]
+        props = f.get("properties", {})
+        return GeocodeHit(
+            lat=float(lat),
+            lon=float(lon),
+            label=str(props.get("label", text)),
+            country=str(props.get("country_a", "")),
+        )
+
+    # -- transport --------------------------------------------------------
+    def _send(self, method: str, url: str, *, kind: str, **kw: Any) -> dict[str, Any]:
+        for attempt in (1, 2):
+            try:
+                resp = self._http.request(method, url, **kw)
+            except httpx.TimeoutException as exc:
+                if attempt == 1:
+                    self._sleep(attempt)
+                    continue
+                raise Unavailable(f"{kind} timed out") from exc
+            except httpx.HTTPError as exc:
+                raise Unavailable(f"{kind} request failed: {type(exc).__name__}") from exc
+
+            remaining = resp.headers.get("x-ratelimit-remaining")
+            if remaining is not None and remaining.isdigit():
+                self.rate_remaining[kind] = int(remaining)
+
+            if resp.status_code == 200:
+                try:
+                    payload: dict[str, Any] = resp.json()
+                except ValueError as exc:
+                    raise Unavailable(f"{kind} returned invalid JSON") from exc
+                return payload
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt == 1:
+                self._sleep(attempt, resp.headers.get("retry-after"))
+                continue
+            self._raise_for(resp, kind)
+        raise Unavailable(f"{kind} failed")  # pragma: no cover - loop always returns/raises
+
+    def _sleep(self, attempt: int, retry_after: str | None = None) -> None:
+        delay = self.retry_base_s * attempt * (1 + random.random())
+        if retry_after and retry_after.isdigit():
+            delay = min(float(retry_after), 2.0)
+        time.sleep(delay)
+
+    @staticmethod
+    def _raise_for(resp: httpx.Response, kind: str) -> None:
+        try:
+            err = resp.json().get("error", {})
+        except ValueError:
+            err = {}
+        code = err.get("code") if isinstance(err, dict) else None
+        message = err.get("message", "") if isinstance(err, dict) else str(err)
+        log.warning("%s upstream error status=%s code=%s", kind, resp.status_code, code)
+        if code == 2010:
+            idx = 0
+            if "coordinate " in message:
+                tail = message.split("coordinate ", 1)[1].split(":", 1)[0]
+                idx = int(tail) if tail.isdigit() else 0
+            raise PointNotRoutable(idx, message)
+        if code == 2009:
+            raise NoRoute(message)
+        if code == 2004:
+            raise RouteTooLong(message)
+        if resp.status_code in (401, 403):
+            raise Unavailable(f"{kind} rejected our credentials")
+        raise Unavailable(f"{kind} failed with HTTP {resp.status_code}")
