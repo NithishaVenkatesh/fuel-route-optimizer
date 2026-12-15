@@ -1,0 +1,29 @@
+from __future__ import annotations
+
+from typing import Any
+
+from rest_framework import serializers
+
+TANK_GALLONS = 50.0
+
+
+class RouteQuery(serializers.Serializer[dict[str, Any]]):
+    start = serializers.CharField(max_length=200, trim_whitespace=True)
+    finish = serializers.CharField(max_length=200, trim_whitespace=True)
+    start_fuel = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    start_fuel_gal = serializers.FloatField(required=False, min_value=0.0, max_value=TANK_GALLONS)
+    max_stops = serializers.IntegerField(required=False, min_value=0, max_value=30)
+    corridor_mi = serializers.FloatField(
+        required=False, default=3.0, min_value=0.25, max_value=15.0
+    )
+    format = serializers.ChoiceField(choices=["json", "html"], required=False, default="json")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if "start_fuel" in attrs and "start_fuel_gal" in attrs:
+            raise serializers.ValidationError(
+                "give start_fuel (fraction) or start_fuel_gal, not both"
+            )
+        if "start_fuel_gal" in attrs:
+            attrs["start_fuel"] = attrs.pop("start_fuel_gal") / TANK_GALLONS
+        attrs.setdefault("start_fuel", 1.0)
+        return attrs

@@ -53,6 +53,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # ?format= is our own parameter (json|html), not DRF content negotiation.
+    "URL_FORMAT_OVERRIDE": None,
 }
 
 # Upstream routing provider (HeiGIT openrouteservice). Base URLs are config, not code:
@@ -63,3 +65,27 @@ ORS_DIRECTIONS_URL = os.environ.get(
     "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson",
 )
 ORS_GEOCODE_URL = os.environ.get("ORS_GEOCODE_URL", "https://api.heigit.org/pelias/v1/search")
+ORS_TIMEOUT_S = float(os.environ.get("ORS_TIMEOUT_S", "10"))
+ORS_DAILY_DIRECTIONS_BUDGET = int(os.environ.get("ORS_DAILY_DIRECTIONS_BUDGET", "1900"))
+ORS_DAILY_GEOCODE_BUDGET = int(os.environ.get("ORS_DAILY_GEOCODE_BUDGET", "2900"))
+
+VEHICLE_RANGE_MI = float(os.environ.get("VEHICLE_RANGE_MI", "500"))
+VEHICLE_MPG = float(os.environ.get("VEHICLE_MPG", "10"))
+
+# Route/geocode cache. Redis when REDIS_URL is set (shared across workers, so
+# single-flight works across processes); in-process memory otherwise.
+CACHES: dict[str, dict[str, object]]
+if os.environ.get("REDIS_URL"):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.environ["REDIS_URL"],
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "OPTIONS": {"MAX_ENTRIES": 5000},
+        }
+    }

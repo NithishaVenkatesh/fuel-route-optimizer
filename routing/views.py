@@ -1,6 +1,78 @@
-from django.http import HttpRequest, JsonResponse
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.shortcuts import render
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from routing import wiring
+from routing.geo.endpoints import LocationError, OutsideUSA
+from routing.optimizer.types import Infeasible
+from routing.presenters import trip_to_json
+from routing.serializers import RouteQuery
+from routing.services.planner import TripRequest
+from routing.upstream.ors import NoRoute, PointNotRoutable, RouteTooLong, Unavailable
+
+log = logging.getLogger(__name__)
 
 
 def healthz(request: HttpRequest) -> JsonResponse:
     """Liveness probe: the process is up and serving."""
     return JsonResponse({"status": "ok"})
+
+
+def _error(status: int, code: str, message: str, **extra: Any) -> Response:
+    return Response({"error": {"code": code, "message": message, **extra}}, status=status)
+
+
+class RouteView(APIView):
+    def get(self, request: Request) -> Response | HttpResponse:
+        return self._handle(request, request.query_params)
+
+    def post(self, request: Request) -> Response | HttpResponse:
+        return self._handle(request, request.data)
+
+    def _handle(self, request: Request, data: Any) -> Response | HttpResponse:
+        q = RouteQuery(data=data)
+        if not q.is_valid():
+            return _error(400, "invalid_request", "invalid parameters", fields=q.errors)
+        v = q.validated_data
+        planner = wiring.planner()
+        try:
+            trip = planner.plan(
+                TripRequest(
+                    start=v["start"],
+                    finish=v["finish"],
+                    start_fuel_fraction=v["start_fuel"],
+                    max_stops=v.get("max_stops"),
+                    corridor_mi=v["corridor_mi"],
+                )
+            )
+        except LocationError as e:
+            return _error(400, "invalid_location", str(e))
+        except OutsideUSA as e:
+            return _error(422, "outside_usa", str(e))
+        except Infeasible as e:
+            return _error(
+                422,
+                "no_fuel_in_range",
+                str(e),
+                gap_start_mi=round(e.gap_start_mi, 1),
+                gap_end_mi=round(e.gap_end_mi, 1),
+            )
+        except (NoRoute, PointNotRoutable) as e:
+            return _error(422, "no_drivable_route", str(e))
+        except RouteTooLong as e:
+            return _error(422, "route_too_long", str(e))
+        except Unavailable as e:
+            log.warning("upstream unavailable: %s", e)
+            return _error(503, "upstream_unavailable", "routing provider is unavailable, try again")
+
+        body = trip_to_json(trip, planner.stations)
+        if v["format"] == "html":
+            return render(request._request, "routing/map.html", {"trip": body}, status=200)
+        return Response(body)
