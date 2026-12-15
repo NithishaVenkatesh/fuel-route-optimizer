@@ -41,9 +41,12 @@ class Located:
     lat: float | None
     lon: float | None
     method: str
+    override_uncertainty_mi: float | None = None
 
     @property
     def uncertainty_mi(self) -> float:
+        if self.override_uncertainty_mi is not None:
+            return self.override_uncertainty_mi
         return UNCERTAINTY.get(self.method, 0.0)
 
 
@@ -58,10 +61,11 @@ def locate_station(
     places: PlaceIndex,
     exits: ExitIndex,
     pois: PoiIndex,
-    overrides: dict[int, tuple[float, float]],
+    overrides: dict[int, tuple[float, float, float]],
 ) -> Located:
     if s.opis_id in overrides:
-        return Located(s, *overrides[s.opis_id], "override")
+        lat, lon, unc = overrides[s.opis_id]
+        return Located(s, lat, lon, "override", unc)
 
     town = places.city(s.city, s.state)
     hint = (town.lat, town.lon) if town else None

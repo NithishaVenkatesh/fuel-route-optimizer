@@ -1,0 +1,9 @@
+opis_id,lat,lon,uncertainty_mi,note
+65518,40.558384,-80.230712,5,Crescent Township PA (Pelias); sheet city 'Crescent'
+66243,45.115080,-67.477540,5,Baileyville ME via ZIP 04694 centroid; Pelias returned Winthrop Center (wrong)
+66598,36.994439,-95.621932,3,South Coffeyville OK (Pelias); sheet city 'S Coffeyville'
+70563,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
+70916,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
+71242,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
+71074,42.097440,-88.248080,3,SR-72 & SR-25 is in East Dundee IL (Census); sheet city 'Dundee'
+72259,42.097440,-88.248080,3,SR-72 & SR-25 is in East Dundee IL (Census); sheet city 'Dundee'

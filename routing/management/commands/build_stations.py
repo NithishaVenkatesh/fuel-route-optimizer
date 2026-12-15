@@ -40,11 +40,12 @@ class Command(BaseCommand):
         prices = load_prices(opts["prices"])
         exits = ExitIndex.from_dir(opts["exits_dir"])
         pois = PoiIndex.from_overpass(json.loads(opts["osm_fuel"].read_text())["elements"])
-        overrides: dict[int, tuple[float, float]] = {}
+        overrides: dict[int, tuple[float, float, float]] = {}
         if opts["overrides"].exists():
             with opts["overrides"].open(newline="") as fh:
                 for r in csv.DictReader(fh):
-                    overrides[int(r["opis_id"])] = (float(r["lat"]), float(r["lon"]))
+                    unc = float(r.get("uncertainty_mi") or 0.1)
+                    overrides[int(r["opis_id"])] = (float(r["lat"]), float(r["lon"]), unc)
 
         places = default_index()
         located = [locate_station(s, places, exits, pois, overrides) for s in prices]

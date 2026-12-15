@@ -96,9 +96,9 @@ def test_override_wins(exits, pois):
         default_index(),
         exits,
         pois,
-        {4: (1.0, 2.0)},
+        {4: (1.0, 2.0, 5.0)},
     )
-    assert (x.method, x.lat) == ("override", 1.0)
+    assert (x.method, x.lat, x.uncertainty_mi) == ("override", 1.0, 5.0)
 
 
 def test_unknown_town_is_unlocated(exits, pois):
