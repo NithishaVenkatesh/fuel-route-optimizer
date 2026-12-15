@@ -13,6 +13,9 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
     start_fuel = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
     start_fuel_gal = serializers.FloatField(required=False, min_value=0.0, max_value=TANK_GALLONS)
     max_stops = serializers.IntegerField(required=False, min_value=0, max_value=30)
+    stop_penalty_usd = serializers.FloatField(
+        required=False, default=5.0, min_value=0.0, max_value=100.0
+    )
     corridor_mi = serializers.FloatField(
         required=False, default=3.0, min_value=0.25, max_value=15.0
     )

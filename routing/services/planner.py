@@ -37,6 +37,9 @@ class TripRequest:
     start_fuel_fraction: float = 1.0
     max_stops: int | None = None
     corridor_mi: float = 3.0
+    # A stop has to save more than this to be worth pulling off the highway. With
+    # falling prices the pure optimum makes many tiny top-ups; 0 gives that optimum.
+    stop_penalty_usd: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,8 @@ class Planner:
         # Without it no off-road station at the origin is reachable from a dry tank.
         reserve_mi = min(2 * req.corridor_mi * self.detour_circuity, self.vehicle.range_mi)
         start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
-        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops)
+        penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
+        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
         timings["optimise"] = _ms(t3)
 
         trip = self._account(a, b, route, plan, m.station, len(cands), log, start_fuel_mi)
@@ -123,11 +127,16 @@ class Planner:
         return trip
 
     def _optimise(
-        self, cands: list[Candidate], route_mi: float, start_fuel_mi: float, max_stops: int | None
+        self,
+        cands: list[Candidate],
+        route_mi: float,
+        start_fuel_mi: float,
+        max_stops: int | None,
+        penalty: float,
     ) -> Plan:
         cap = self.vehicle.range_mi
         try:
-            return plan_with_detours(cands, route_mi, cap, start_fuel_mi, max_stops)
+            return plan_with_detours(cands, route_mi, cap, start_fuel_mi, max_stops, penalty)
         except Infeasible:
             if max_stops is None:
                 raise

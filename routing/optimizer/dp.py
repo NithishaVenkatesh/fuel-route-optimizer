@@ -41,11 +41,17 @@ def plan_with_detours(
     capacity_mi: float,
     start_fuel_mi: float,
     max_stops: int | None = None,
+    stop_penalty: float = 0.0,
 ) -> Plan:
+    """stop_penalty is in the same units as price x miles (i.e. dollars x mpg). It
+    is charged once per real stop inside the optimisation only; Plan.cost() still
+    reports the fuel actually bought."""
     if not 0 <= start_fuel_mi <= capacity_mi + EPS:
         raise ValueError("start fuel must be between 0 and capacity")
     if max_stops is not None and max_stops < 0:
         raise ValueError("max_stops must be >= 0")
+    if stop_penalty < 0:
+        raise ValueError("stop_penalty must be >= 0")
     usable = sorted(
         (
             c
@@ -140,7 +146,7 @@ def plan_with_detours(
                 if pricier_v >= 0 and pricier_best - g * cu < top - 1e-12:
                     top, pick = pricier_best - g * cu, (pricier_v, U - g)
                 if top < INF:
-                    best[(u, w, q)] = top
+                    best[(u, w, q)] = top + (stop_penalty if u != 0 else 0.0)
                     choice[(u, w, q)] = pick
 
     start_key = (0, EMPTY, budget)

@@ -17,7 +17,12 @@ from routing.optimizer.types import Candidate, visit_order
 
 
 def brute_force_cost(
-    cands: list[Candidate], route: int, capacity: int, start: int, max_stops: int | None = None
+    cands: list[Candidate],
+    route: int,
+    capacity: int,
+    start: int,
+    max_stops: int | None = None,
+    stop_penalty: float = 0.0,
 ) -> float:
     nodes = sorted((c for c in cands if 0 <= c.position_mi <= route), key=visit_order)
     pos = [0, *(int(c.position_mi) for c in nodes), route]
@@ -39,7 +44,7 @@ def brute_force_cost(
                     d = int(station.detour_mi)
                     if f >= d:  # reach the pump, buy, return to the route
                         for after_pump in range(max(f - d, d), capacity + 1):
-                            spend = (after_pump - (f - d)) * station.price
+                            spend = (after_pump - (f - d)) * station.price + stop_penalty
                             outcomes.append((after_pump - d, s + 1, here + spend))
                 for fuel, used, spend in outcomes:
                     if fuel >= gap and spend < best[k + 1][used][fuel - gap]:

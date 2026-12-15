@@ -172,6 +172,7 @@ def test_repeat_request_makes_no_external_call(client, make_planner):
         {"start": START, "finish": FINISH, "start_fuel": 0.5, "start_fuel_gal": 10},
         {"start": START, "finish": FINISH, "max_stops": -1},
         {"start": START, "finish": FINISH, "corridor_mi": 100},
+        {"start": START, "finish": FINISH, "stop_penalty_usd": -1},
         {"start": START, "finish": FINISH, "format": "xml"},
         {"start": "91,0", "finish": FINISH},
     ],
@@ -255,3 +256,11 @@ def test_stop_cap_too_low_says_how_many_are_needed(client, make_planner):
     assert err["min_stops_needed"] == 2
     ok = get(client, start=START, finish=FINISH, start_fuel=0, max_stops=2)
     assert ok.status_code == 200 and len(ok.json()["fuel_stops"]) <= 2
+
+
+def test_stop_penalty_is_a_parameter_and_zero_is_the_pure_optimum(client, make_planner):
+    make_planner()
+    pure = get(client, start=START, finish=FINISH, start_fuel=0, stop_penalty_usd=0).json()
+    practical = get(client, start=START, finish=FINISH, start_fuel=0, stop_penalty_usd=50).json()
+    assert len(practical["fuel_stops"]) <= len(pure["fuel_stops"])
+    assert Decimal(practical["fuel"]["purchased_cost"]) >= Decimal(pure["fuel"]["purchased_cost"])

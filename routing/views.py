@@ -79,6 +79,7 @@ class RouteView(APIView):
                     start_fuel_fraction=v["start_fuel"],
                     max_stops=v.get("max_stops"),
                     corridor_mi=v["corridor_mi"],
+                    stop_penalty_usd=v["stop_penalty_usd"],
                 )
             )
         except LocationError as e:

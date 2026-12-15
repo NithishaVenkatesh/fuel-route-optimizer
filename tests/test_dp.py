@@ -129,3 +129,28 @@ def test_max_stops_matches_brute_force(inst, max_stops):
     got = _cost_or_inf(plan_with_detours, cands, route, cap, start, max_stops=max_stops)
     want = brute_force_cost(cands, route, cap, start, max_stops=max_stops)
     assert got == pytest.approx(want, abs=1e-6) or got == want == math.inf
+
+
+def test_stop_penalty_drops_tiny_top_ups():
+    # Prices fall 10 cents every 50 miles: the pure optimum stops at all 10 stations.
+    cands = [c(i, i * 50, 5.0 - i * 0.1) for i in range(10)]
+    free = plan_with_detours(cands, route_mi=500, capacity_mi=U, start_fuel_mi=0)
+    # $5 per stop at 10 mpg = 50 in price x miles units.
+    penalised = plan_with_detours(cands, 500, U, 0, stop_penalty=50.0)
+    assert len(free.purchases) == 10
+    assert len(penalised.purchases) < 10
+    assert penalised.cost(10) >= free.cost(10)  # reported cost is fuel only
+    assert penalised.cost(10) + 5 * len(penalised.purchases) <= free.cost(10) + 5 * 10 + 1e-9
+
+
+@settings(max_examples=300, deadline=None)
+@given(instances(detours=True), st.sampled_from([0.0, 0.5, 3.0, 20.0]))
+def test_stop_penalty_matches_brute_force(inst, penalty):
+    cands, route, cap, start = inst
+    try:
+        plan = plan_with_detours(cands, route, cap, start, stop_penalty=penalty)
+        got = plan.cost(1.0) + penalty * len(plan.purchases)
+    except Infeasible:
+        got = math.inf
+    want = brute_force_cost(cands, route, cap, start, stop_penalty=penalty)
+    assert got == pytest.approx(want, abs=1e-6) or got == want == math.inf
