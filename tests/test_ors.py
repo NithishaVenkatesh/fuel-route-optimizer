@@ -147,7 +147,8 @@ def test_geocode(client):
     hit = client.geocode("1600 Pennsylvania Ave NW, Washington, DC")
     assert hit and hit.lat == pytest.approx(38.8975, abs=0.001)
     assert hit.country == "USA"
-    assert call.calls.last.request.url.params["boundary.country"] == "US"
+    # Not restricted to the US: a foreign hit must be visible so it can be rejected.
+    assert "boundary.country" not in call.calls.last.request.url.params
 
 
 @respx.mock

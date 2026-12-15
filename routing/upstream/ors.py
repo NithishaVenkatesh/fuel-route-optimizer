@@ -112,7 +112,9 @@ class OrsClient:
 
     # -- geocoding --------------------------------------------------------
     def geocode(self, text: str) -> GeocodeHit | None:
-        params = {"text": text, "size": 1, "boundary.country": "US"}
+        # No country filter: forcing US results turns "Toronto" into Toronto, Ohio.
+        # The caller checks the hit is actually in the US instead.
+        params = {"text": text, "size": 1}
         data = self._send("GET", self.geocode_url, params=params, kind="geocode")
         feats = data.get("features") or []
         if not feats:

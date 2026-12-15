@@ -94,7 +94,6 @@ def test_city_state_disambiguates():
     [
         "1600 Pennsylvania Ave NW, Washington, DC 20500",
         "Springfield",
-        "Toronto, ON",
         "Nowhereville, TX",
     ],
 )
@@ -123,3 +122,11 @@ def test_every_sheet_city_lands_on_the_right_side_of_the_border():
         if (p := idx.city(s.city, s.state)) and (s.country == "US") != in_usa(p.lat, p.lon)
     ]
     assert wrong == []
+
+
+@pytest.mark.parametrize(
+    "text", ["Toronto, ON", "Vancouver, BC", "Montreal, QC, Canada", "Tijuana, Mexico"]
+)
+def test_foreign_places_rejected_without_a_geocoder_call(text):
+    with pytest.raises(OutsideUSA):
+        parse_endpoint(text)
