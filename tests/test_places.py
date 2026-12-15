@@ -76,3 +76,9 @@ def test_sheet_city_coverage(idx):
     stations = load_prices(Path(__file__).resolve().parent.parent / "data" / "fuel_prices.csv")
     missing = [s for s in stations if idx.city(s.city, s.state) is None]
     assert len(missing) / len(stations) < 0.005  # measured 0.4% during research
+
+
+def test_coastal_city_point_is_downtown_not_in_the_bay(idx):
+    # The Census internal point for Corpus Christi is out in the bay (-97.17).
+    p = idx.city("Corpus Christi", "TX")
+    assert p.lon == pytest.approx(-97.40, abs=0.05)

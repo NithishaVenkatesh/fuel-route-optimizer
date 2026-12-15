@@ -31,9 +31,11 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
 
     def offer(key: tuple[str, str], lat: float, lon: float, pop: int, src: str) -> None:
         cur = best.get(key)
-        # Census wins over GeoNames; within a source the bigger place wins.
-        rank = (src == "census", pop)
-        if cur is None or rank > (cur[3] == "census", cur[2]):
+        # GeoNames wins: its point is the town centre. The Census "internal point"
+        # can sit in a bay (Corpus Christi, Portland ME), which is neither on land
+        # nor routable. Within a source the bigger place wins.
+        rank = (src == "geonames", pop)
+        if cur is None or rank > (cur[3] == "geonames", cur[2]):
             best[key] = (lat, lon, pop, src)
 
     with open(places_txt, encoding="utf-8") as fh:
