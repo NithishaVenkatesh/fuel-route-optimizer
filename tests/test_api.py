@@ -470,3 +470,32 @@ def test_no_alternative_when_it_would_not_save_a_stop(client, make_planner):
     # 207 mi on a full tank: no stop to drop.
     body = get(client, start=START, finish=f"38.0,{LON}").json()
     assert body["fuel_stops"] == [] and body["fewer_stops_alternative"] is None
+
+
+def test_never_more_than_three_provider_calls(client, make_planner, monkeypatch):
+    # Free-text start and finish (2 geocodes) + the route = 3: no call left for
+    # measuring detours, so the estimate is used and the response says so.
+    from routing.upstream.ors import GeocodeHit
+
+    ors = make_planner()
+    hits = {
+        "somewhere south": GeocodeHit(LAT0, LON, "S", "USA"),
+        "somewhere north": GeocodeHit(LAT1, LON, "N", "USA"),
+    }
+    monkeypatch.setattr(ors, "geocode", lambda text: hits.get(text), raising=False)
+    body = get(client, start="somewhere south", finish="somewhere north", start_fuel=0).json()
+    meta = body["meta"]
+    assert meta["external_calls"] == 3 and meta["matrix_calls"] == 0
+    assert {s["detour_source"] for s in body["fuel_stops"]} == {"estimate"}
+    assert any("3 provider calls" in w for w in meta["warnings"])
+
+
+@pytest.mark.parametrize("store", [falling_price_rows], indirect=True)
+def test_second_matrix_round_only_if_it_fits_in_three_calls(client, make_planner, monkeypatch):
+    from routing.services import planner as planner_mod
+
+    monkeypatch.setattr(planner_mod, "RIVAL_PRICE_SLACK", -100.0)  # force a second round
+    ors = make_planner(access={round(LAT0 + 3 * 0.87, 3): 200.0, round(LAT0 + 7 * 0.87, 3): 200.0})
+    body = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    assert body["meta"]["external_calls"] <= 3
+    assert len(ors.matrix_calls) <= 2

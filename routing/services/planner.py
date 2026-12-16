@@ -21,6 +21,10 @@ DetourMode = Literal["road", "estimate"]
 # Road mode: at most this many matrix calls per request (1 is typical, 2 when
 # real detours change which stations win).
 MATRIX_ROUNDS = 2
+# The assignment: "one call to the map/route API is ideal, two or three is
+# acceptable". Geocodes and the route come first; detour measuring only spends
+# what is left of this, and otherwise the request uses the calibrated estimate.
+MAX_PROVIDER_CALLS = 3
 # A station can replace a chosen stop if it is this close along the route and
 # not much pricier (a shorter detour can make up a few cents).
 RIVAL_WINDOW_MI = 100.0
@@ -215,6 +219,13 @@ class Planner:
         for _ in range(MATRIX_ROUNDS):
             ask = _to_measure(cands, plan, measured)
             if not ask:
+                break
+            if log.external_calls >= MAX_PROVIDER_CALLS:
+                warnings.append(
+                    f"detours of {len([k for k in ask if k not in measured])} station(s) "
+                    f"estimated, not measured: the request had used its "
+                    f"{MAX_PROVIDER_CALLS} provider calls"
+                )
                 break
             queries = [
                 DetourQuery(
