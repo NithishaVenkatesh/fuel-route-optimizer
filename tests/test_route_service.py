@@ -142,6 +142,21 @@ def test_long_route_is_split_at_an_on_road_point(cache):
     assert len(r.lat) == 9  # junction vertex not duplicated
 
 
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ((47.61, -122.33), (25.77, -80.19)),  # Seattle -> Miami
+        ((24.55, -81.78), (48.37, -124.62)),  # Key West -> Neah Bay, the longest line in CONUS
+        ((44.80, -68.78), (64.84, -147.72)),  # Bangor -> Fairbanks
+    ],
+)
+def test_routes_under_the_providers_straight_line_cap_are_one_call(cache, a, b):
+    # ORS caps the sum of great-circle distances between waypoints at 6,000 km.
+    log = CallLog()
+    service(FakeOrs(), cache).route(Point(*a, "a", "coords"), Point(*b, "b", "coords"), log)
+    assert log.directions_calls == 1
+
+
 def test_unroutable_endpoint_is_snapped_and_retried_once(cache):
     lake = (43.5, -87.0)
     ors = FakeOrs(unroutable={lake})

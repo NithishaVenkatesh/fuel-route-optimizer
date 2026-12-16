@@ -5,7 +5,8 @@ Call budget per request:
   * free-text address                        -> 1 geocoding call each, cached 30 days,
                                                 two of them run concurrently
   * route                                    -> 1 directions call, cached 7 days
-  * route longer than the provider's cap     -> 2 directions calls (split at an on-road via)
+  * route over the provider's distance cap    -> 2 directions calls (split at an on-road via);
+                                                only some Alaska trips (Key West -> Anchorage)
   * an endpoint more than 350 m from a road  -> 1 extra directions call after snapping
 
 Concurrent identical requests share one upstream call (single-flight via an atomic
@@ -34,9 +35,13 @@ from .snap import SnapIndex
 GEOCODE_TTL_S = 30 * 24 * 3600
 ROUTE_TTL_S = 7 * 24 * 3600
 LOCK_TTL_S = 30
-# ORS rejects routes whose *approximated* length exceeds 6,000 km. Road distance is
-# rarely more than 1.3x great-circle in the US; split well before the limit.
-SPLIT_ABOVE_GREAT_CIRCLE_MI = 5500 / 1.609344 / 1.3
+# ORS rejects a request whose "approximated route distance" exceeds 6,000 km, and it
+# approximates by adding up the great-circle distances between the waypoints
+# (RoutingService.calculateTotalDistance), not the road distance. The longest
+# great-circle line inside the lower 48 is about 4,600 km (Key West -> Neah Bay), so
+# only the longest Alaska trips ever need splitting. 100 km of margin covers the
+# earth-radius difference.
+SPLIT_ABOVE_GREAT_CIRCLE_MI = 5900 / 1.609344
 
 
 class BudgetExhausted(Unavailable):
