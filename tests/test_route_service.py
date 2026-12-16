@@ -1,5 +1,6 @@
 import threading
 import time
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -291,3 +292,26 @@ def test_each_vehicle_gets_its_own_route(cache):
     svc.route(CHI, IND, CallLog(), vehicle="car")
     svc.route(CHI, IND, CallLog(), vehicle="car")  # cached
     assert ors.vehicles == ["truck", "car"]
+
+
+def test_a_peer_that_fails_mid_flight_hands_the_fetch_back(cache):
+    # Another worker holds the lock, then dies without writing a route: the waiter
+    # notices the lock is gone and fetches the route itself.
+    ors = FakeOrs()
+    svc = service(ors, cache)
+    key = "fro:peer"
+    cache.add(key + ":lock", 1, 30)
+    threading.Timer(0.2, cache.delete, args=[key + ":lock"]).start()
+    route = svc._single_flight(key, lambda: ors.route([(1.0, 2.0), (3.0, 4.0)]), CallLog())
+    assert len(ors.route_calls) == 1 and route.distance_mi == 100.0
+
+
+def test_budget_counter_evicted_between_add_and_incr_counts_from_one(cache):
+    class Forgetful(LocMemCache):
+        def incr(self, key, delta=1, version=None):
+            raise ValueError("key evicted")
+
+    forgetful = Forgetful(f"f{time.monotonic_ns()}", {})
+    service(FakeOrs(), forgetful)._spend("directions", 1)  # the day's first call: allowed
+    day = datetime.now(UTC).strftime("%Y%m%d")
+    assert forgetful.get(f"fro:budget:directions:{day}") == 1

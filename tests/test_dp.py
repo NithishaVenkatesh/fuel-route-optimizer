@@ -154,3 +154,19 @@ def test_stop_penalty_matches_brute_force(inst, penalty):
         got = math.inf
     want = brute_force_cost(cands, route, cap, start, stop_penalty=penalty)
     assert got == pytest.approx(want, abs=1e-6) or got == want == math.inf
+
+
+def test_planner_reports_the_least_number_of_stops_that_works():
+    # Stations every 100 mi over 3,000 mi from an empty tank: at least 6 stops
+    # (miles 0, 500, ..., 2500). The cheapest plan uses more, so the search for the
+    # least feasible cap has to move up from below as well as down from above.
+    from routing.optimizer.types import TooFewStops
+    from routing.services.planner import Planner
+
+    cands = [c(k, 100.0 * k, 3.0 + (k % 3) * 0.2) for k in range(30)]
+    planner = Planner(routes=None, stations=None)  # type: ignore[arg-type]
+    free = planner._optimise(cands, 3000.0, 0.0, None, 0.0)
+    assert len(free.purchases) > 6
+    with pytest.raises(TooFewStops) as e:
+        planner._optimise(cands, 3000.0, 0.0, 1, 0.0)
+    assert e.value.needed == 6

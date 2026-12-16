@@ -327,3 +327,17 @@ def test_the_matrix_uses_the_vehicle_profile():
     c.matrix([(1.0, 1.0), (2.0, 2.0)], [0], [1])
     c.matrix([(1.0, 1.0), (2.0, 2.0)], [0], [1], vehicle="car")
     assert truck.call_count == 1 and car.call_count == 1
+
+
+@respx.mock
+def test_connection_failure_is_unavailable(client):
+    respx.post(DIRECTIONS).mock(side_effect=httpx.ConnectError("refused"))
+    with pytest.raises(Unavailable, match="ConnectError"):
+        client.route([(40.0, -90.0), (41.0, -90.0)])
+
+
+@respx.mock
+def test_a_200_that_is_not_json_is_unavailable(client):
+    respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, text="<html>maintenance</html>"))
+    with pytest.raises(Unavailable, match="invalid JSON"):
+        client.route([(40.0, -90.0), (41.0, -90.0)])
