@@ -104,19 +104,6 @@ class RoadIndex:
         with path.open() as fh:
             return cls(json.loads(line) for line in fh if line.strip())
 
-    @classmethod
-    def from_overpass_dir(cls, directory: Path) -> RoadIndex:
-        seen: set[int] = set()
-
-        def ways() -> Iterable[dict[str, Any]]:
-            for f in sorted(directory.glob("*.json")):
-                for e in json.loads(f.read_text()).get("elements", []):
-                    if e.get("type") == "way" and e["id"] not in seen:
-                        seen.add(e["id"])
-                        yield e
-
-        return cls(ways())
-
     def road(self, group: RoadGroup, x: float, y: float, radius_m: float) -> BaseGeometry | None:
         """The named road's geometry within radius_m of (x, y), or None."""
         if self._tree is None:
