@@ -98,3 +98,18 @@ def test_many_stations_vectorised():
     m = match_stations(lat, lon, pts, corridor_mi=3)
     assert (m.offroute_mi <= 3 + 1e-9).all()
     assert len(set(m.station.tolist())) == len(m.station)  # straight route: one pass each
+
+
+def test_positions_are_miles_along_the_full_line_not_the_simplified_one():
+    # A road that weaves 40 m either side of a straight line every 600 m:
+    # simplification (50 m) straightens it, but the miles driven, which ferry spans
+    # and detour gates use, are those of the weaving line. A station at its far end
+    # sits at that full length, not the straightened one.
+    n = 20_001
+    lat = np.linspace(40.0, 41.0, n)
+    north_m = (lat - 40.0) * 111_000
+    lon = -90.0 + 40 * np.sin(2 * np.pi * north_m / 600) / (111_320 * np.cos(np.radians(40.5)))
+    full = float(haversine_mi(lat[:-1], lon[:-1], lat[1:], lon[1:]).sum())
+    assert full > MI_PER_DEG_LAT + 2  # the weave really lengthens it
+    m = match_stations(lat, lon, stations((41.0, -90.0)), corridor_mi=1)
+    assert m.position_mi[0] == pytest.approx(full, abs=0.1)

@@ -97,10 +97,16 @@ def match_stations(
     if len(lat) < 2:
         return empty
 
-    seg_len = haversine_mi(lat[:-1], lon[:-1], lat[1:], lon[1:])
-    total = float(seg_len.sum())
+    # Miles along the full line, not the simplified one: the simplified line is
+    # shorter on curves, and positions must agree with the rest of the trip (ferry
+    # spans, detour gates), which measure the full line. A simplified segment k runs
+    # from full vertex keep[k] to keep[k + 1].
+    full = haversine_mi(route_lat[:-1], route_lon[:-1], route_lat[1:], route_lon[1:])
+    full_cum = np.concatenate([[0.0], np.cumsum(full)])
+    total = float(full_cum[-1])
     scale = (route_mi / total) if route_mi and total > 0 else 1.0
-    cum = np.concatenate([[0.0], np.cumsum(seg_len)])
+    cum = full_cum[keep]
+    seg_len = np.diff(cum)
 
     ax, ay, bx, by = xy[:-1, 0], xy[:-1, 1], xy[1:, 0], xy[1:, 1]
     segments = shapely.linestrings(np.stack([np.stack([ax, ay], 1), np.stack([bx, by], 1)], 1))
