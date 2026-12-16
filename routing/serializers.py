@@ -47,6 +47,15 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
             "route between two US points can pass through Canada."
         ),
     )
+    vehicle = serializers.ChoiceField(
+        choices=["truck", "car"],
+        required=False,
+        default="truck",
+        help_text=(
+            "truck (default): routed as a US tractor-trailer (13.5 ft, 80,000 lb), "
+            "off truck-banned roads. car: the car profile."
+        ),
+    )
     avoid_ferries = serializers.BooleanField(
         required=False,
         default=False,

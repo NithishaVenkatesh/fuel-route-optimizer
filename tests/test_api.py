@@ -566,3 +566,11 @@ def test_without_a_ferry_the_ferry_fields_are_empty(client, make_planner):
     make_planner()
     body = get(client, start=START, finish=FINISH).json()
     assert (body["ferry_mi"], body["ferries"]) == (0.0, [])
+
+
+def test_vehicle_defaults_to_truck_and_reaches_the_router(client, make_planner):
+    ors = make_planner()
+    assert get(client, start=START, finish=FINISH).json()["meta"]["vehicle"] == "truck"
+    assert get(client, start=START, finish=FINISH, vehicle="car").json()["meta"]["vehicle"] == "car"
+    assert ors.vehicles == ["truck", "car"]
+    assert get(client, start=START, finish=FINISH, vehicle="bus").status_code == 400

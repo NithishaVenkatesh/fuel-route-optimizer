@@ -14,6 +14,7 @@ from routing.geo.endpoints import Point
 from routing.optimizer.dp import plan_with_detours
 from routing.optimizer.types import Candidate, Infeasible, Plan, TooFewStops
 from routing.upstream.ors import NoRoute, Route, Unavailable
+from routing.upstream.ors import Vehicle as VehicleKind
 
 from .odometer import Odometer
 from .routes import MATRIX_STATIONS, CallLog, DetourQuery, RouteService, route_miles
@@ -63,6 +64,9 @@ class TripRequest:
     # Ask for a road-only route. Off by default: a ferry is part of the fastest route
     # where it is (Cape May to Lewes). Ferry miles burn no fuel either way.
     avoid_ferries: bool = False
+    # "truck" (default): a 10 mpg vehicle is a truck, so it is routed as a US
+    # tractor-trailer, off parkways and under-height bridges. "car": the car profile.
+    vehicle: VehicleKind = "truck"
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,7 @@ class Trip:
     fewer_stops: Trip | None = None
     timings_ms: dict[str, float] = field(default_factory=dict)
     ferries: tuple[tuple[float, float], ...] = ()  # (from, to) route miles
+    vehicle: VehicleKind = "truck"
 
 
 def money(x: float | Decimal) -> Decimal:
@@ -125,7 +130,12 @@ class Planner:
         t1 = time.perf_counter()
         try:
             route = self.routes.route(
-                a, b, log, stay_in_us=req.stay_in_us, avoid_ferries=req.avoid_ferries
+                a,
+                b,
+                log,
+                stay_in_us=req.stay_in_us,
+                avoid_ferries=req.avoid_ferries,
+                vehicle=req.vehicle,
             )
         except NoRoute as exc:
             if req.stay_in_us or req.avoid_ferries:
@@ -192,6 +202,7 @@ class Planner:
         trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi, measured)
         trip.fewer_stops = self._fewer_stops(a, b, route, plan, cands, m, req, log, measured)
         trip.detour_mode = req.detour_mode
+        trip.vehicle = req.vehicle
         trip.ferries = odometer.ferries
         trip.warnings = [
             *_ferry_notes(route, odometer),
@@ -281,7 +292,7 @@ class Planner:
                 for k in ask
             ]
             try:
-                real = self.routes.road_detours(route, queries, log)
+                real = self.routes.road_detours(route, queries, log, req.vehicle)
             except Unavailable as exc:
                 warnings.append(f"road detours unavailable ({exc}); used the calibrated estimate")
                 return cands, plan, start_fuel_mi

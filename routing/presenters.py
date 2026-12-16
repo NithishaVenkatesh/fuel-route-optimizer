@@ -38,6 +38,7 @@ def trip_to_json(trip: Trip, store: StationStore, geometry: str = "polyline") ->
             "matrix_calls": trip.calls.matrix_calls,
             "cache_hits": trip.calls.cache_hits,
             "detour_mode": trip.detour_mode,
+            "vehicle": trip.vehicle,
             "candidates_considered": trip.candidates_considered,
             "timings_ms": trip.timings_ms,
             "warnings": [*r.warnings, *trip.warnings],
