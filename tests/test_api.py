@@ -289,6 +289,15 @@ def test_html_map_renders_and_escapes_station_names(client, make_planner):
     html = r.content.decode()
     assert "leaflet" in html and "trip-data" in html
     assert "<script>alert(1)</script>" not in html
+    assert "detour" in html and "position ±" in html
+
+
+@pytest.mark.parametrize("store", [falling_price_rows], indirect=True)
+def test_html_map_shows_the_fewer_stops_plan_and_warnings(client, make_planner):
+    make_planner(matrix_fail=Unavailable("matrix down"))
+    html = get(client, start=START, finish=FINISH, start_fuel=0, format="html").content.decode()
+    assert "Fewer stops" in html and 'id="toggle-alt"' in html
+    assert "road detours unavailable" in html  # warnings are shown, not hidden
 
 
 def test_polyline_roundtrip():

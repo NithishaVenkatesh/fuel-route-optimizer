@@ -7,32 +7,62 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
-  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; }
-  #map { position: absolute; inset: 0 360px 0 0; }
-  aside { position: absolute; top: 0; right: 0; bottom: 0; width: 360px; overflow: auto;
-          padding: 16px; box-sizing: border-box; border-left: 1px solid #ddd; }
-  h1 { font-size: 16px; margin: 0 0 8px; }
-  .total { font-size: 22px; font-weight: 600; margin: 8px 0 16px; }
-  ol { padding-left: 20px; } li { margin-bottom: 10px; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; color: #222; }
+  #map { position: absolute; inset: 0 380px 0 0; }
+  aside { position: absolute; top: 0; right: 0; bottom: 0; width: 380px; overflow: auto;
+          padding: 16px; box-sizing: border-box; border-left: 1px solid #ddd; background: #fff; }
+  @media (max-width: 720px) {
+    #map { inset: 0 0 45vh 0; }
+    aside { top: 55vh; width: 100%; border-left: 0; border-top: 1px solid #ddd; }
+  }
+  h1 { font-size: 16px; margin: 0 0 6px; }
+  h2 { font-size: 13px; margin: 18px 0 6px; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+  .total { font-size: 24px; font-weight: 650; margin: 8px 0 2px; }
+  ol { padding-left: 20px; margin: 6px 0; } li { margin-bottom: 10px; }
   .muted { color: #666; font-size: 12px; }
+  .tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 3px;
+         background: #eef2f7; color: #345; margin-right: 4px; }
+  .tag.rough { background: #fff1e0; color: #8a4b00; }
+  .warn { background: #fff8db; border: 1px solid #f0dc8c; padding: 6px 8px; font-size: 12px;
+          border-radius: 4px; margin: 8px 0; }
+  button { font: inherit; font-size: 12px; padding: 3px 8px; cursor: pointer; }
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div id="map" role="img" aria-label="Route map with fuel stops"></div>
 <aside>
   <h1>{{ trip.start.label }} → {{ trip.finish.label }}</h1>
-  <div class="muted">{{ trip.distance_mi }} mi · {{ trip.duration_h }} h · {{ trip.meta.external_calls }} external call(s)</div>
+  <div class="muted">{{ trip.distance_mi }} mi · {{ trip.duration_h }} h ·
+    {{ trip.meta.external_calls }} provider call(s) · detours: {{ trip.meta.detour_mode }}</div>
   <div class="total">${{ trip.fuel.total_cost }}</div>
-  <div class="muted">bought en route ${{ trip.fuel.purchased_cost }} · starting fuel ${{ trip.fuel.starting_fuel_value }}</div>
+  <div class="muted">fuel bought ${{ trip.fuel.purchased_cost }} ({{ trip.fuel.purchased_gallons }} gal)
+    + starting fuel used ${{ trip.fuel.starting_fuel_value }}</div>
+  {% for w in trip.meta.warnings %}<div class="warn">{{ w }}</div>{% endfor %}
+
+  <h2>Cheapest plan · {{ trip.fuel_stops|length }} stop{{ trip.fuel_stops|length|pluralize }}</h2>
   <ol>
   {% for s in trip.fuel_stops %}
     <li><strong>{{ s.name }}</strong><br>
       {{ s.city }}, {{ s.state }} · mile {{ s.mile_marker }}<br>
-      {{ s.gallons }} gal × ${{ s.price_per_gallon }} = <strong>${{ s.cost }}</strong></li>
+      {{ s.gallons }} gal × ${{ s.price_per_gallon }} = <strong>${{ s.cost }}</strong><br>
+      <span class="tag">detour {{ s.detour_mi }} mi · {{ s.detour_source }}</span>
+      <span class="tag{% if s.location_uncertainty_mi >= 2 %} rough{% endif %}">position ±{{ s.location_uncertainty_mi }} mi</span>
+    </li>
   {% empty %}
     <li>No fuel stops needed.</li>
   {% endfor %}
   </ol>
+
+  {% with alt=trip.fewer_stops_alternative %}{% if alt %}
+  <h2>Fewer stops · {{ alt.fuel_stops|length }} stop{{ alt.fuel_stops|length|pluralize }} · +${{ alt.extra_cost }}</h2>
+  <div class="muted">Each stop weighed at ${{ alt.stop_penalty_usd }}: a stop is only made if it saves more than that.</div>
+  <button id="toggle-alt" type="button" aria-pressed="false">Show on map</button>
+  <ol>
+  {% for s in alt.fuel_stops %}
+    <li>{{ s.name }}, {{ s.city }}, {{ s.state }} · {{ s.gallons }} gal × ${{ s.price_per_gallon }}</li>
+  {% endfor %}
+  </ol>
+  {% endif %}{% endwith %}
 </aside>
 {{ trip|json_script:"trip-data" }}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -48,11 +78,43 @@
   map.fitBounds(poly.getBounds(), { padding: [20, 20] });
   L.marker([trip.start.lat, trip.start.lon]).addTo(map).bindTooltip("Start");
   L.marker([trip.finish.lat, trip.finish.lon]).addTo(map).bindTooltip("Finish");
-  for (const s of trip.fuel_stops) {
-    const m = L.circleMarker([s.lat, s.lon], { radius: 8, color: "#c00" }).addTo(map);
+
+  const METERS_PER_MILE = 1609.344;
+  function popup(s) {
+    // Built with textContent: station names come from a data file, never as HTML.
     const el = document.createElement("div");
-    el.textContent = `${s.sequence}. ${s.name}: ${s.gallons} gal @ $${s.price_per_gallon} = $${s.cost}`;
-    m.bindPopup(el);
+    const lines = [
+      `${s.sequence}. ${s.name}`,
+      `${s.gallons} gal × $${s.price_per_gallon} = $${s.cost}`,
+      `detour ${s.detour_mi} mi (${s.detour_source}) · position ±${s.location_uncertainty_mi} mi`,
+    ];
+    for (const t of lines) { const d = document.createElement("div"); d.textContent = t; el.appendChild(d); }
+    return el;
+  }
+  function stopLayer(stops, style) {
+    const g = L.layerGroup();
+    for (const s of stops) {
+      // A roughly placed station gets a dashed circle as wide as its uncertainty.
+      if (s.location_uncertainty_mi >= 2) {
+        L.circle([s.lat, s.lon], { radius: s.location_uncertainty_mi * METERS_PER_MILE,
+          color: style.color, weight: 1, dashArray: "4 4", fill: false }).addTo(g);
+      }
+      L.circleMarker([s.lat, s.lon], style).bindPopup(popup(s)).addTo(g);
+    }
+    return g;
+  }
+  stopLayer(trip.fuel_stops, { radius: 8, color: "#c00", weight: 3 }).addTo(map);
+
+  const alt = trip.fewer_stops_alternative;
+  const btn = document.getElementById("toggle-alt");
+  if (alt && btn) {
+    const layer = stopLayer(alt.fuel_stops, { radius: 11, color: "#e08a00", weight: 2, fill: false });
+    btn.addEventListener("click", () => {
+      const on = map.hasLayer(layer);
+      on ? map.removeLayer(layer) : layer.addTo(map);
+      btn.textContent = on ? "Show on map" : "Hide on map";
+      btn.setAttribute("aria-pressed", String(!on));
+    });
   }
 </script>
 </body>
