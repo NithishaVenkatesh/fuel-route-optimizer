@@ -3,13 +3,15 @@
 Offline, run when the sheet or the OSM extracts change:
 
   python manage.py build_stations --exits-dir <dir of ST.json> --osm-fuel <us_fuel.json> \
-      [--roads <roads.jsonl>]
+      [--roads <roads.jsonl>] [--chains-dir <dir of AllThePlaces *.geojson>]
 
 Exits come from per-state Overpass/Geofabrik extracts (motorway_junction + parent
 ways); OSM fuel stations from one Overpass amenity=fuel query; roads (optional)
 are the OSM ways near each station's town whose ref or name its address mentions
-(extracted from Geofabrik/openstreetmap.fr PBFs). Neither is needed at
-runtime: the output CSV is committed.
+(extracted from Geofabrik/openstreetmap.fr PBFs); chains (optional) are
+AllThePlaces spider outputs, the chains' own store locators with their store
+numbers (https://www.alltheplaces.xyz, CC0). None is needed at runtime: the
+output CSV is committed.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class Command(BaseCommand):
         parser.add_argument("--exits-dir", type=Path, required=True)
         parser.add_argument("--osm-fuel", type=Path, required=True)
         parser.add_argument("--roads", type=Path, default=None)
+        parser.add_argument("--chains-dir", type=Path, default=None)
         parser.add_argument("--prices", type=Path, default=DATA_DIR / "fuel_prices.csv")
         parser.add_argument("--overrides", type=Path, default=DATA_DIR / "station_overrides.csv")
         parser.add_argument("--out", type=Path, default=DATA_DIR / "stations.csv")
@@ -53,8 +56,14 @@ class Command(BaseCommand):
                     overrides[int(r["opis_id"])] = (float(r["lat"]), float(r["lon"]), unc)
 
         roads = RoadIndex.from_jsonl(opts["roads"]) if opts["roads"] else None
+        chains = None
+        if opts["chains_dir"]:
+            features = []
+            for f in sorted(opts["chains_dir"].glob("*.geojson")):
+                features.extend(json.loads(f.read_text())["features"])
+            chains = PoiIndex.from_alltheplaces(features)
         places = default_index()
-        located = [locate_station(s, places, exits, pois, overrides, roads) for s in prices]
+        located = [locate_station(s, places, exits, pois, overrides, roads, chains) for s in prices]
 
         with opts["out"].open("w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)

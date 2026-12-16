@@ -1,21 +1,39 @@
 """Decide where each station in the price sheet is, most reliable source first.
 
-  1. exit (+ same-brand forecourt within 1 mi)   uncertainty 0.1 / 0.5 mi
-  2. mile marker -> nearest exit on that road      1.5 mi
-  3. exact store number at an OSM fuel station     0.2 mi
-  4. same-brand forecourt at the crossing of the
-     roads in the address (road_place.py)          0.5 mi
-  5. the only same-brand forecourt on the road     1.5 mi
-  6. the only same-name OSM station within 5 mi    2.0 mi
-  7. the crossing point of the address's roads     4.0 mi
-  8. town point                                    10 mi
-  0. manual override file (checked first)          as given
+  0. manual override file                                  as given
+  1. exit + same-brand OSM forecourt within 1 mi           exit_poi
+  2. same brand + store number in the chain's own locator  chain_store
+  3. same brand + store number at an OSM forecourt         poi_store
+  4. the only store of the brand within 5 mi (locator)     chain_unique
+  5. exit (junction node) / mile marker -> nearest exit    exit, mile_marker
+  6. same-brand forecourt where the address's roads cross  crossing_poi
+  7. the only same-brand forecourt on the address's road   road_poi
+  8. the only same-name OSM station within 5 mi            poi_name
+  9. the point where the address's roads cross             crossing
+ 10. town point                                            town
 
-Road-based uncertainties (4, 5, 7) are the 90th-percentile errors measured against
-148 stations whose position is known from a store-number match and whose address
-names roads, not an exit: 0.21, 1.34 and 3.96 mi (town point: 4.67). Placing a
-station at "the nearest point of its road to the town" was measured too and was
-no better than the town point (p90 5.40 mi), so it is not used.
+"Chain's own locator" is AllThePlaces, which scrapes each chain's store finder.
+
+Uncertainty is the measured 95th-percentile error (scripts/measure_placement.py):
+every method is checked against stations matched by store number in the chain's
+locator, and the locator rules are checked against stations pinned to an OSM
+forecourt, so no method grades itself. Run 2026-12-16:
+
+    method        n     median   p95    > 1 mi off
+    exit_poi      934   0.03     0.14    1.7%
+    chain_store   970   0.03     0.14    1.6%
+    poi_store      36   0.02     0.05    0.0%
+    chain_unique  767   0.03     0.78    5.0%
+    exit          407   0.27     3.12   18.2%
+    crossing_poi  103   0.03     2.42   15.5%
+    road_poi      107   0.03     8.92   19.6%
+    poi_name       80   0.03     5.18   16.2%
+    crossing      119   0.50     3.76   34.5%
+    town          320   1.97     7.73   75.3%
+
+Several methods are right most of the time and badly wrong otherwise (road_poi:
+median 0.03 mi, p95 8.9 mi), so the p95 is what the corridor and the map show.
+mile_marker (14 stations, 1 measurable) keeps its prior estimate.
 Uncertainty widens that station's corridor at query time.
 """
 
@@ -36,17 +54,19 @@ from .road_place import RoadIndex, place
 from .roads import parse_address
 
 MAX_EXIT_FROM_TOWN_MI = 40.0
-UNCERTAINTY = {
+UNCERTAINTY = {  # miles, measured p95 rounded up (see above)
     "override": 0.1,
-    "exit_poi": 0.1,
-    "exit": 0.5,
+    "exit_poi": 0.2,
+    "chain_store": 0.2,
+    "poi_store": 0.1,
+    "chain_unique": 0.8,
+    "exit": 3.2,
     "mile_marker": 1.5,
-    "poi_store": 0.2,
-    "poi_name": 2.0,
-    "crossing_poi": 0.5,
-    "road_poi": 1.5,
-    "crossing": 4.0,
-    "town": 10.0,
+    "crossing_poi": 2.5,
+    "road_poi": 9.0,
+    "poi_name": 5.2,
+    "crossing": 3.8,
+    "town": 7.8,
 }
 
 
@@ -78,7 +98,9 @@ def locate_station(
     pois: PoiIndex,
     overrides: dict[int, tuple[float, float, float]],
     roads: RoadIndex | None = None,
+    chains: PoiIndex | None = None,
 ) -> Located:
+    """chains: the chains' own store locators (AllThePlaces), as a PoiIndex."""
     if s.opis_id in overrides:
         lat, lon, unc = overrides[s.opis_id]
         return Located(s, lat, lon, "override", unc)
@@ -87,17 +109,22 @@ def locate_station(
     hint = (town.lat, town.lon) if town else None
 
     hit = exits.locate(s.state, s.address, hint=hint)
-    if hit and (hint is None or _dist((hit.lat, hit.lon), hint) <= MAX_EXIT_FROM_TOWN_MI):
-        if hit.method == "exit":
-            refined = pois.refine(hit.lat, hit.lon, s.name)
-            if refined:
-                return Located(s, *refined, "exit_poi")
-            return Located(s, hit.lat, hit.lon, "exit")
-        return Located(s, hit.lat, hit.lon, "mile_marker")
+    if hit and hint is not None and _dist((hit.lat, hit.lon), hint) > MAX_EXIT_FROM_TOWN_MI:
+        hit = None
+    if hit and hit.method == "exit" and (refined := pois.refine(hit.lat, hit.lon, s.name)):
+        return Located(s, *refined, "exit_poi")
 
     if hint:
+        if chains is not None and (p := chains.by_store_number(*hint, s.name)):
+            return Located(s, *p, "chain_store")
         if p := pois.by_store_number(*hint, s.name):
             return Located(s, *p, "poi_store")
+        if chains is not None and (p := chains.by_unique_name(*hint, s.name)):
+            return Located(s, *p, "chain_unique")
+    if hit:
+        return Located(s, hit.lat, hit.lon, hit.method)  # "exit" or "mile_marker"
+
+    if hint:
         on_road = None
         if roads is not None and (groups := parse_address(s.address, s.state)):
             on_road = place(groups, hint, s.name, roads, pois)

@@ -7,6 +7,10 @@ Used offline when building data/stations.csv:
   * by_unique_name(): exactly one same-name POI close to the city point.
 Research showed name-only matches over a 15-mile radius were wrong a third of the
 time, so the unique-name tier is kept to 5 miles.
+
+Two sources fill an index: OpenStreetMap (from_overpass) and AllThePlaces
+(from_alltheplaces), which scrapes each chain's own store locator and so carries the
+chain's store number in `ref`, the same number the price sheet prints.
 """
 
 from __future__ import annotations
@@ -31,6 +35,10 @@ REFINE_RADIUS_MI = 1.0
 STORE_NUMBER_RADIUS_MI = 15.0
 UNIQUE_NAME_RADIUS_MI = 5.0
 _CELL = 0.25  # degrees; candidate lookups scan the 3x3 neighbourhood
+# Store locators list a brand under its owner's name: 7-Eleven's lists Stripes stores
+# with Stripes' own numbers, and Pilot's lists its ONE9 sites.
+CHAIN_ALIASES = {"ELEVEN": {"STRIPES"}, "ONE9": {"PILOT"}}
+_ATP_REF = re.compile(r"^0*(\d+)(?:_[A-Za-z]+)?$")  # "622", "4464_fuel", "42498_SHOP"
 
 
 def name_tokens(text: str) -> frozenset[str]:
@@ -80,6 +88,25 @@ class PoiIndex:
                     numbers.add(n)
             pois.append(Poi(float(lat), float(lon), name_tokens(label), frozenset(numbers)))
         return cls(pois)
+
+    @classmethod
+    def from_alltheplaces(cls, features: Iterable[dict[str, Any]]) -> PoiIndex:
+        """GeoJSON features from AllThePlaces spider outputs (US and Canada only)."""
+        pois: dict[tuple[float, float, frozenset[str]], Poi] = {}
+        for f in features:
+            p, g = f.get("properties") or {}, f.get("geometry") or {}
+            if g.get("type") != "Point" or (p.get("addr:country") or "US") not in ("US", "CA"):
+                continue
+            lon, lat = g["coordinates"]
+            tokens = set(name_tokens(" ".join(filter(None, (p.get("name"), p.get("brand"))))))
+            for t in list(tokens):
+                tokens |= CHAIN_ALIASES.get(t, set())
+            m = _ATP_REF.match(str(p.get("ref", "")))
+            numbers = frozenset({m.group(1) or "0"}) if m else frozenset()
+            # A chain often lists the shop and the fuel island of one site separately.
+            key = (round(float(lat), 4), round(float(lon), 4), numbers)
+            pois[key] = Poi(float(lat), float(lon), frozenset(tokens), numbers)
+        return cls(pois.values())
 
     def near(self, lat: float, lon: float, radius_mi: float) -> list[tuple[float, Poi]]:
         ci, cj = int(lat // _CELL), int(lon // _CELL)
