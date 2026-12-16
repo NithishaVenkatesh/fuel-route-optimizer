@@ -18,7 +18,14 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
     start_fuel_gal = serializers.FloatField(required=False, min_value=0.0)
     max_stops = serializers.IntegerField(required=False, min_value=0, max_value=30)
     stop_penalty_usd = serializers.FloatField(
-        required=False, default=5.0, min_value=0.0, max_value=100.0
+        required=False,
+        default=0.0,
+        min_value=0.0,
+        max_value=100.0,
+        help_text=(
+            "Weigh each stop at this many dollars. 0 (default) is the cheapest plan; "
+            "the response also offers a fewer-stops plan at $5 a stop."
+        ),
     )
     corridor_mi = serializers.FloatField(
         required=False, default=3.0, min_value=0.25, max_value=15.0

@@ -42,13 +42,27 @@ def station_rows():
     return rows
 
 
+def falling_price_rows():
+    """Prices fall 10c every ~60 mi: the pure optimum tops up at nearly every one."""
+    return [
+        dict(
+            opis_id=200 + i, name=f"FALLING {i}", address="I-99, EXIT 1", city="Town",
+            state="IL", country="US", price=4.0 - i * 0.1, price_min=4.0 - i * 0.1,
+            price_max=4.0 - i * 0.1, n_quotes=1, lat=LAT0 + i * 0.87, lon=LON + 0.001,
+            method="exit", uncertainty_mi=0.5,
+        )
+        for i in range(12)
+    ]  # fmt: skip
+
+
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, request):
+    rows = getattr(request, "param", station_rows)()
     path = tmp_path / "stations.csv"
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=COLUMNS)
         w.writeheader()
-        w.writerows(station_rows())
+        w.writerows(rows)
     return StationStore.from_csv(path)
 
 
@@ -409,3 +423,41 @@ def test_tank_size_follows_the_configured_vehicle(client, make_planner, settings
     make_planner()
     settings.VEHICLE_RANGE_MI, settings.VEHICLE_MPG = 600, 10  # 60 gal tank
     assert get(client, start=START, finish=FINISH, start_fuel_gal=55).status_code == 200
+
+
+# -- stop weighting and the fewer-stops alternative ------------------------------
+
+
+@pytest.mark.parametrize("store", [falling_price_rows], indirect=True)
+def test_default_is_the_cheapest_plan_and_offers_a_fewer_stops_one(client, make_planner):
+    make_planner()
+    body = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    explicit = get(client, start=START, finish=FINISH, start_fuel=0, stop_penalty_usd=0).json()
+    assert body["fuel"]["total_cost"] == explicit["fuel"]["total_cost"]  # default = $0
+    alt = body["fewer_stops_alternative"]
+    assert alt is not None and alt["stop_penalty_usd"] == 5.0
+    assert len(alt["fuel_stops"]) < len(body["fuel_stops"])
+    extra = Decimal(alt["extra_cost"])
+    assert extra == Decimal(alt["fuel"]["total_cost"]) - Decimal(body["fuel"]["total_cost"])
+    assert extra >= 0  # the main plan is the cheapest
+    # $5 a stop: each stop dropped must have saved less than $5 of fuel.
+    dropped = len(body["fuel_stops"]) - len(alt["fuel_stops"])
+    assert extra <= 5 * dropped
+    # Accounting holds for the alternative too.
+    assert Decimal(alt["fuel"]["purchased_cost"]) == sum(
+        Decimal(s["cost"]) for s in alt["fuel_stops"]
+    )
+
+
+@pytest.mark.parametrize("store", [falling_price_rows], indirect=True)
+def test_no_alternative_when_already_weighing_stops(client, make_planner):
+    make_planner()
+    body = get(client, start=START, finish=FINISH, start_fuel=0, stop_penalty_usd=5).json()
+    assert body["fewer_stops_alternative"] is None
+
+
+def test_no_alternative_when_it_would_not_save_a_stop(client, make_planner):
+    make_planner()
+    # 207 mi on a full tank: no stop to drop.
+    body = get(client, start=START, finish=f"38.0,{LON}").json()
+    assert body["fuel_stops"] == [] and body["fewer_stops_alternative"] is None

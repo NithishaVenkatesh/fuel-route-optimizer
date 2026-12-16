@@ -25,6 +25,8 @@ MATRIX_ROUNDS = 2
 # not much pricier (a shorter detour can make up a few cents).
 RIVAL_WINDOW_MI = 100.0
 RIVAL_PRICE_SLACK = 0.10
+# The fewer-stops alternative weighs each stop at this many dollars.
+FEWER_STOPS_USD = 5.0
 
 CENTS = Decimal("0.01")
 
@@ -42,9 +44,10 @@ class TripRequest:
     start_fuel_fraction: float = 1.0
     max_stops: int | None = None
     corridor_mi: float = 3.0
-    # A stop has to save more than this to be worth pulling off the highway. With
-    # falling prices the pure optimum makes many tiny top-ups; 0 gives that optimum.
-    stop_penalty_usd: float = 5.0
+    # A stop has to save more than this to be worth pulling off the highway. 0 (the
+    # default) is the true cheapest plan; with falling prices it can include small
+    # top-ups, so the response also offers a fewer-stops plan (FEWER_STOPS_USD).
+    stop_penalty_usd: float = 0.0
     # "road": measure the chosen stops' detours on the road network (one extra
     # provider call, two at most). "estimate": the calibrated curve, no extra call.
     detour_mode: DetourMode = "road"
@@ -79,6 +82,9 @@ class Trip:
     calls: CallLog
     detour_mode: DetourMode = "road"
     warnings: list[str] = field(default_factory=list)
+    # The same trip with each stop weighed at FEWER_STOPS_USD, when that makes fewer
+    # stops than this plan; None otherwise.
+    fewer_stops: Trip | None = None
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
@@ -138,6 +144,7 @@ class Planner:
             timings["detours"] = _ms(t4)
 
         trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi, measured)
+        trip.fewer_stops = self._fewer_stops(a, b, route, plan, cands, m, req, log, measured)
         trip.detour_mode = req.detour_mode
         trip.warnings = warnings
         timings["total"] = _ms(t0)
@@ -157,6 +164,35 @@ class Planner:
         penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
         plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
         return plan, start_fuel_mi
+
+    def _fewer_stops(
+        self,
+        a: Point,
+        b: Point,
+        route: Route,
+        plan: Plan,
+        cands: list[Candidate],
+        m: Matches,
+        req: TripRequest,
+        log: CallLog,
+        measured: dict[int, float | None],
+    ) -> Trip | None:
+        """The same trip with each stop weighed at FEWER_STOPS_USD, if that saves stops.
+
+        Uses the candidates as they are now (measured detours included); makes no
+        provider call. A few dollars more for half the stops is often the better trip.
+        """
+        if req.stop_penalty_usd >= FEWER_STOPS_USD or len(plan.purchases) < 2:
+            return None
+        try:
+            alt, start_mi = self._solve(
+                cands, route, replace(req, stop_penalty_usd=FEWER_STOPS_USD)
+            )
+        except (Infeasible, TooFewStops):
+            return None
+        if len(alt.purchases) >= len(plan.purchases):
+            return None
+        return self._account(a, b, route, alt, m, len(cands), log, start_mi, measured)
 
     def _measure_detours(
         self,
