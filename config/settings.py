@@ -104,8 +104,22 @@ else:
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Fuel Route Optimizer",
-    "DESCRIPTION": "Cheapest fuel stops along a US driving route (500 mi range, 10 mpg).",
+    "DESCRIPTION": (
+        "Cheapest fuel stops along a US driving route (500 mi range, 10 mpg), routed as "
+        "a tractor-trailer or a car. Exact optimisation over 6,738 priced stations; one "
+        "routing-provider call per request is typical, three at most."
+    ),
     "VERSION": "1.0.0",
+    # The docs show the API, not the schema endpoint that serves them.
+    "SERVE_INCLUDE_SCHEMA": False,
+    # detour_mode (the request) and detour_source (each stop) share one set of values.
+    "ENUM_NAME_OVERRIDES": {"DetourModeEnum": "routing.serializers.DETOUR_MODES"},
+    "TAGS": [{"name": "route", "description": "Route and fuel plan"}],
+    "SWAGGER_UI_SETTINGS": {
+        "defaultModelsExpandDepth": 0,
+        "displayRequestDuration": True,
+        "deepLinking": True,
+    },
 }
 
 LOGGING = {

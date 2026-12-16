@@ -1,3 +1,4 @@
+import json
 import logging
 
 import pytest
@@ -120,3 +121,19 @@ def test_preload_failure_does_not_take_the_process_down(monkeypatch, caplog):
     monkeypatch.setattr(readiness, "warm_up", lambda: (_ for _ in ()).throw(ValueError("bad row")))
     apps.get_app_config("routing").ready()  # must not raise
     assert "data preload failed" in caplog.text
+
+
+def test_the_openapi_example_has_the_documented_shape():
+    from routing.openapi import EXAMPLE
+    from routing.serializers import StopOut, TripOut
+
+    assert set(EXAMPLE) == set(TripOut().fields)
+    assert set(EXAMPLE["fuel_stops"][0]) == set(StopOut().fields)
+
+
+def test_openapi_documents_responses_and_errors(client):
+    schema = client.get("/api/schema", HTTP_ACCEPT="application/json").json()
+    op = schema["paths"]["/api/v1/route"]["get"]
+    assert {"200", "400", "422", "429", "503"} <= set(op["responses"])
+    assert "TripOut" in json.dumps(op["responses"]["200"])
+    assert "/api/schema" not in schema["paths"]

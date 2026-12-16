@@ -1,0 +1,140 @@
+{
+  "start": {
+    "label": "Los Angeles, CA",
+    "lat": 34.05223,
+    "lon": -118.24368
+  },
+  "finish": {
+    "label": "New York, NY",
+    "lat": 40.66271,
+    "lon": -73.93868
+  },
+  "distance_mi": 2837.0,
+  "duration_h": 54.37,
+  "ferry_mi": 0.0,
+  "ferries": [],
+  "fuel_stops": [
+    {
+      "sequence": 1,
+      "opis_id": 72044,
+      "name": "Maverik Country Store #709",
+      "address": "I-40 Exit 163",
+      "city": "Williams",
+      "state": "AZ",
+      "country": "US",
+      "lat": 35.260934,
+      "lon": -112.192876,
+      "mile_marker": 431.5,
+      "offroute_mi": 0.14,
+      "detour_mi": 0.43,
+      "detour_source": "road",
+      "price_per_gallon": 3.219,
+      "price_range": [
+        3.219,
+        3.219
+      ],
+      "gallons": "6.111",
+      "cost": "19.67",
+      "location_method": "chain_store",
+      "location_uncertainty_mi": 0.2
+    },
+    {
+      "sequence": 2,
+      "opis_id": 7615,
+      "name": "HOPI TRAVEL PLAZA CONOCO DBA ONE9 #1270",
+      "address": "I-40, EXIT 292",
+      "city": "Holbrook",
+      "state": "AZ",
+      "country": "US",
+      "lat": 34.973371,
+      "lon": -110.086127,
+      "mile_marker": 560.7,
+      "offroute_mi": 0.0,
+      "detour_mi": 0.0,
+      "detour_source": "road",
+      "price_per_gallon": 3.179,
+      "price_range": [
+        3.139,
+        3.219
+      ],
+      "gallons": "9.278",
+      "cost": "29.49",
+      "location_method": "exit",
+      "location_uncertainty_mi": 3.2
+    }
+  ],
+  "fuel": {
+    "purchased_gallons": "234.277",
+    "purchased_cost": "694.90",
+    "starting_fuel_used_gallons": "50.000",
+    "starting_fuel_value": "169.95",
+    "starting_fuel_reference_price": "3.399",
+    "total_gallons": "284.277",
+    "total_cost": "864.85",
+    "arrival_fuel_gallons": "0.000"
+  },
+  "fewer_stops_alternative": {
+    "stop_penalty_usd": 5.0,
+    "extra_cost": "7.28",
+    "fuel_stops": [
+      {
+        "sequence": 1,
+        "opis_id": 72044,
+        "name": "Maverik Country Store #709",
+        "address": "I-40 Exit 163",
+        "city": "Williams",
+        "state": "AZ",
+        "country": "US",
+        "lat": 35.260934,
+        "lon": -112.192876,
+        "mile_marker": 431.5,
+        "offroute_mi": 0.14,
+        "detour_mi": 0.43,
+        "detour_source": "road",
+        "price_per_gallon": 3.219,
+        "price_range": [
+          3.219,
+          3.219
+        ],
+        "gallons": "39.505",
+        "cost": "127.17",
+        "location_method": "chain_store",
+        "location_uncertainty_mi": 0.2
+      }
+    ],
+    "fuel": {
+      "purchased_gallons": "234.030",
+      "purchased_cost": "702.18",
+      "starting_fuel_used_gallons": "50.000",
+      "starting_fuel_value": "169.95",
+      "starting_fuel_reference_price": "3.399",
+      "total_gallons": "284.031",
+      "total_cost": "872.13",
+      "arrival_fuel_gallons": "0.000"
+    }
+  },
+  "route": {
+    "polyline": "czynEhmupUVa@qH{GaA{@iEwDm@g@QSN[p@kAp@e..."
+  },
+  "meta": {
+    "external_calls": 3,
+    "geocode_calls": 0,
+    "directions_calls": 1,
+    "matrix_calls": 2,
+    "cache_hits": [],
+    "detour_mode": "road",
+    "vehicle": "truck",
+    "candidates_considered": 341,
+    "timings_ms": {
+      "resolve": 592.51,
+      "route": 2341.54,
+      "match": 60.11,
+      "optimise": 91.05,
+      "detours": 2436.38,
+      "total": 5557.81
+    },
+    "warnings": [
+      "fuel stops are chosen by price and are not checked for truck access; some may not fit a tractor-trailer"
+    ]
+  }
+}

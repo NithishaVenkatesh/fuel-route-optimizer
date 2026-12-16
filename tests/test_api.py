@@ -588,3 +588,18 @@ def test_a_truck_plan_says_stops_are_not_checked_for_truck_access(client, make_p
         "/api/v1/route", {"start": START, "finish": FINISH, "start_fuel": 0, "format": "html"}
     )
     assert "not checked for truck access" in page.content.decode()
+
+
+def test_the_documented_response_is_the_real_response(client, make_planner):
+    # The OpenAPI response shape (routing/serializers.py, *Out) is written by hand;
+    # this fails if it drifts from what routing/presenters.py actually returns.
+    from routing.serializers import AlternativeOut, MetaOut, StopOut, TripOut
+
+    make_planner()
+    body = client.get("/api/v1/route", {"start": START, "finish": FINISH}).json()
+    assert set(body) == set(TripOut().fields)
+    assert set(body["meta"]) == set(MetaOut().fields)
+    assert body["fuel_stops"] and set(body["fuel_stops"][0]) == set(StopOut().fields)
+    assert set(body["fuel"]) == set(TripOut().fields["fuel"].fields)
+    alt = body["fewer_stops_alternative"]
+    assert alt is None or set(alt) == set(AlternativeOut().fields)
