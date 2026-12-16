@@ -65,3 +65,31 @@ def test_note_names_a_replan_after_the_last_round():
     a, b = Candidate(1, 100.0, 3.0), Candidate(2, 500.0, 3.0)
     note = _estimated_stops_note(plan_of(a, b), {1: 0.4}, out_of_calls=False)
     assert note is not None and note.startswith("1 of 2") and "measuring rounds" in note
+
+
+def test_border_notes_name_each_country_and_the_stops_abroad():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from routing.services.planner import _border_notes
+    from routing.upstream.ors import Route
+
+    # 11 vertices, 100 mi: vertices 2-8 in Canada (mile 20-80).
+    route = Route(
+        lat=np.linspace(42.0, 43.0, 11), lon=np.full(11, -80.0), distance_mi=100.0,
+        duration_s=1.0, abroad=((2, 8, "Canada"),),
+    )  # fmt: skip
+    stations = SimpleNamespace(
+        country=["US", "CA"], name=["SPEEDWAY", "PETRO-CANADA"], city=["Taylor", "London"],
+        state=["MI", "ON"],
+    )  # fmt: skip
+    trip = SimpleNamespace(stops=[SimpleNamespace(index=0), SimpleNamespace(index=1)])
+    assert _border_notes(route, trip, stations) == [
+        "the route passes through Canada for 60 mi (mile 20-80); "
+        "add stay_in_us=true for a route that does not",
+        "stop 2 (PETRO-CANADA, London, ON) is in Canada",
+    ]
+    home = Route(route.lat, route.lon, 100.0, 1.0)
+    us_only = SimpleNamespace(stops=[SimpleNamespace(index=0)])
+    assert _border_notes(home, us_only, stations) == []

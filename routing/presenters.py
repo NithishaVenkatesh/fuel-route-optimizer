@@ -17,6 +17,9 @@ def trip_to_json(trip: Trip, store: StationStore, geometry: str = "polyline") ->
         "finish": {"label": trip.finish.label, "lat": trip.finish.lat, "lon": trip.finish.lon},
         "distance_mi": round(r.distance_mi, 1),
         "duration_h": round(r.duration_s / 3600, 2),
+        # Ferry crossings carry the car without burning fuel: (from, to) route miles.
+        "ferry_mi": round(r.ferry_mi, 1),
+        "ferries": [[round(a, 1), round(b, 1)] for a, b in trip.ferries],
         "fuel_stops": _stops(trip, store),
         "fuel": _fuel(trip),
         "fewer_stops_alternative": None
@@ -77,6 +80,7 @@ def _stops(trip: Trip, store: StationStore) -> list[dict[str, Any]]:
                 "address": store.address[i],
                 "city": store.city[i],
                 "state": store.state[i],
+                "country": store.country[i],
                 "lat": round(float(store.lat[i]), 6),
                 "lon": round(float(store.lon[i]), 6),
                 "mile_marker": round(s.position_mi, 1),

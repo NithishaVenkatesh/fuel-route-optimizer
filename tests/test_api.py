@@ -295,6 +295,20 @@ def test_no_drivable_route_is_422(client, make_planner):
     assert r.status_code == 422 and r.json()["error"]["code"] == "no_drivable_route"
 
 
+def test_stay_in_us_says_why_there_is_no_route(client, make_planner):
+    make_planner(fail=NoRoute("Route could not be found"))
+    r = get(client, start=START, finish=FINISH, stay_in_us="true")
+    err = r.json()["error"]
+    assert r.status_code == 422 and err["code"] == "no_drivable_route"
+    assert err["message"] == "no road between these points stays inside the United States"
+
+
+def test_stops_carry_their_country(client, make_planner):
+    make_planner()
+    stops = get(client, start=START, finish=FINISH, start_fuel=0).json()["fuel_stops"]
+    assert stops and {s["country"] for s in stops} == {"US"}
+
+
 def test_provider_down_is_503(client, make_planner):
     make_planner(fail=Unavailable("down"))
     r = get(client, start=START, finish=FINISH)
@@ -526,3 +540,27 @@ def test_second_matrix_round_only_if_it_fits_in_three_calls(client, make_planner
     body = get(client, start=START, finish=FINISH, start_fuel=0).json()
     assert body["meta"]["external_calls"] <= 3
     assert len(ors.matrix_calls) <= 2
+
+
+def test_ferry_miles_burn_no_fuel_and_stations_beside_the_ferry_are_skipped(client, make_planner):
+    # Vertices 20-60 of 199 are a ferry: route miles ~69-278 of 691. CHEAP JOE'S
+    # (mile ~104) and MIDWAY (mile ~207) are beside the water, not on the road.
+    make_planner(ferries=[(20, 60)])
+    body = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    names = [s["name"] for s in body["fuel_stops"]]
+    assert "CHEAP JOE'S" not in names and "MIDWAY" not in names
+    ferry = body["distance_mi"] * 40 / 199
+    assert body["ferry_mi"] == pytest.approx(ferry, abs=0.1)
+    assert body["ferries"] == [
+        [pytest.approx(ferry / 40 * 20, abs=0.1), pytest.approx(ferry / 40 * 60, abs=0.1)]
+    ]
+    burned = float(body["fuel"]["total_gallons"]) * 10
+    detours = sum(s["detour_mi"] for s in body["fuel_stops"])
+    assert burned == pytest.approx(body["distance_mi"] - body["ferry_mi"] + detours, abs=0.05)
+    assert any("by ferry" in w and "avoid_ferries=true" in w for w in body["meta"]["warnings"])
+
+
+def test_without_a_ferry_the_ferry_fields_are_empty(client, make_planner):
+    make_planner()
+    body = get(client, start=START, finish=FINISH).json()
+    assert (body["ferry_mi"], body["ferries"]) == (0.0, [])

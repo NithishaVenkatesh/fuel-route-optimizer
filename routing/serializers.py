@@ -39,6 +39,22 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
             "provider call, two at most). estimate: calibrated curve, no extra call."
         ),
     )
+    stay_in_us = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Route without crossing a national border. Off by default: the fastest "
+            "route between two US points can pass through Canada."
+        ),
+    )
+    avoid_ferries = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Route by road only. Off by default; either way, ferry miles use no fuel "
+            "and the response lists the crossings."
+        ),
+    )
     format = serializers.ChoiceField(choices=["json", "html"], required=False, default="json")
     geometry = serializers.ChoiceField(
         choices=["polyline", "geojson"],

@@ -13,9 +13,10 @@ from routing.geo.detour import estimate_detour_mi
 from routing.geo.endpoints import Point
 from routing.optimizer.dp import plan_with_detours
 from routing.optimizer.types import Candidate, Infeasible, Plan, TooFewStops
-from routing.upstream.ors import Route, Unavailable
+from routing.upstream.ors import NoRoute, Route, Unavailable
 
-from .routes import MATRIX_STATIONS, CallLog, DetourQuery, RouteService
+from .odometer import Odometer
+from .routes import MATRIX_STATIONS, CallLog, DetourQuery, RouteService, route_miles
 
 DetourMode = Literal["road", "estimate"]
 # Road mode: at most this many matrix calls per request (1 is typical, 2 when
@@ -55,6 +56,13 @@ class TripRequest:
     # "road": measure the chosen stops' detours on the road network (one extra
     # provider call, two at most). "estimate": the calibrated curve, no extra call.
     detour_mode: DetourMode = "road"
+    # Ask the router for a route that never leaves the US. Off by default: the
+    # fastest route between two US points can cross Canada (Detroit to Buffalo
+    # through Ontario), and Alaska can only be reached through it.
+    stay_in_us: bool = False
+    # Ask for a road-only route. Off by default: a ferry is part of the fastest route
+    # where it is (Cape May to Lewes). Ferry miles burn no fuel either way.
+    avoid_ferries: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +98,7 @@ class Trip:
     # stops than this plan; None otherwise.
     fewer_stops: Trip | None = None
     timings_ms: dict[str, float] = field(default_factory=dict)
+    ferries: tuple[tuple[float, float], ...] = ()  # (from, to) route miles
 
 
 def money(x: float | Decimal) -> Decimal:
@@ -114,23 +123,56 @@ class Planner:
         a, b = self.routes.resolve_pair(req.start, req.finish, log)
         timings["resolve"] = _ms(t0)
         t1 = time.perf_counter()
-        route = self.routes.route(a, b, log)
+        try:
+            route = self.routes.route(
+                a, b, log, stay_in_us=req.stay_in_us, avoid_ferries=req.avoid_ferries
+            )
+        except NoRoute as exc:
+            if req.stay_in_us or req.avoid_ferries:
+                limits = [
+                    *(["stays inside the United States"] if req.stay_in_us else []),
+                    *(["avoids ferries"] if req.avoid_ferries else []),
+                ]
+                raise NoRoute(f"no road between these points {' and '.join(limits)}") from exc
+            raise
         timings["route"] = _ms(t1)
+        odometer = Odometer.of(route)
+        try:
+            return self._plan_on(route, odometer, a, b, req, log, timings, t0)
+        except Infeasible as e:  # the optimiser works in driven miles; report route miles
+            raise Infeasible(odometer.real(e.gap_start_mi), odometer.real(e.gap_end_mi)) from e
+
+    def _plan_on(
+        self,
+        route: Route,
+        odometer: Odometer,
+        a: Point,
+        b: Point,
+        req: TripRequest,
+        log: CallLog,
+        timings: dict[str, float],
+        t0: float,
+    ) -> Trip:
 
         t2 = time.perf_counter()
         m = match_stations(
             route.lat, route.lon, self.stations.points, req.corridor_mi, route.distance_mi
         )
         # Candidate.detour_mi is one leg (out, or back); the estimate is the round trip.
+        # Candidates are placed in driven miles (ferries excluded); a station next to
+        # the water while the car is on the ferry can't be used.
         legs = estimate_detour_mi(m.offroute_mi) / 2
+        driven = odometer.driven(m.position_mi)
+        afloat = odometer.on_ferry(m.position_mi)
         cands = [
             Candidate(
                 key=k,
-                position_mi=float(m.position_mi[k]),
+                position_mi=float(driven[k]),
                 price=float(self.stations.price[m.station[k]]),
                 detour_mi=float(legs[k]),
             )
             for k in range(len(m.station))
+            if not afloat[k]
         ]
         timings["match"] = _ms(t2)
 
@@ -150,7 +192,12 @@ class Planner:
         trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi, measured)
         trip.fewer_stops = self._fewer_stops(a, b, route, plan, cands, m, req, log, measured)
         trip.detour_mode = req.detour_mode
-        trip.warnings = warnings
+        trip.ferries = odometer.ferries
+        trip.warnings = [
+            *_ferry_notes(route, odometer),
+            *_border_notes(route, trip, self.stations),
+            *warnings,
+        ]
         timings["total"] = _ms(t0)
         trip.timings_ms = timings
         return trip
@@ -166,7 +213,7 @@ class Planner:
         reserve_mi = min(reserve_mi, self.vehicle.range_mi)
         start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
         penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
-        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
+        plan = self._optimise(cands, route.driving_mi, start_fuel_mi, req.max_stops, penalty)
         return plan, start_fuel_mi
 
     def _fewer_stops(
@@ -226,7 +273,7 @@ class Planner:
                 break
             queries = [
                 DetourQuery(
-                    position_mi=cands[k].position_mi,
+                    position_mi=float(m.position_mi[k]),  # route miles, to find it on the line
                     offroute_mi=float(m.offroute_mi[k]),
                     lat=float(self.stations.lat[m.station[k]]),
                     lon=float(self.stations.lon[m.station[k]]),
@@ -294,7 +341,7 @@ class Planner:
             stops.append(
                 Stop(
                     index=int(m.station[c.key]),
-                    position_mi=c.position_mi,
+                    position_mi=float(m.position_mi[c.key]),  # route miles, as shown
                     offroute_mi=float(m.offroute_mi[c.key]),
                     detour_mi=2 * c.detour_mi,
                     detour_source="road" if measured.get(c.key) is not None else "estimate",
@@ -302,7 +349,7 @@ class Planner:
                     cost=money(p.cost(v.mpg)),
                 )
             )
-        burned_mi = route.distance_mi + sum(2 * p.candidate.detour_mi for p in plan.purchases)
+        burned_mi = route.driving_mi + sum(2 * p.candidate.detour_mi for p in plan.purchases)
         purchased_mi = plan.purchased_miles()
         start_used_mi = max(0.0, min(start_fuel_mi, burned_mi - purchased_mi))
         arrival_mi = max(0.0, start_fuel_mi + purchased_mi - burned_mi)
@@ -326,6 +373,44 @@ class Planner:
             candidates_considered=n_cands,
             calls=log,
         )
+
+
+def _spans_mi(route: Route, spans: list[tuple[int, int]]) -> list[tuple[float, float]]:
+    cum = route_miles(route)
+    return [(float(cum[a]), float(cum[b])) for a, b in spans]
+
+
+def _where(spans: list[tuple[float, float]]) -> str:
+    return ", ".join(f"mile {a:.0f}-{b:.0f}" for a, b in spans)
+
+
+def _ferry_notes(route: Route, odometer: Odometer) -> list[str]:
+    if not odometer.ferries:
+        return []
+    return [
+        f"the route crosses {route.ferry_mi:.0f} mi by ferry ({_where(list(odometer.ferries))}); "
+        "ferry miles use no fuel and fares are not included; "
+        "add avoid_ferries=true for a road-only route"
+    ]
+
+
+def _border_notes(route: Route, trip: Trip, stations: StationStore) -> list[str]:
+    """Say when the route leaves the US (per the router), and which stops are abroad."""
+    notes = []
+    for country in dict.fromkeys(c for _, _, c in route.abroad):
+        spans = _spans_mi(route, [(a, b) for a, b, c in route.abroad if c == country])
+        miles = sum(b - a for a, b in spans)
+        notes.append(
+            f"the route passes through {country} for {miles:.0f} mi ({_where(spans)}); "
+            "add stay_in_us=true for a route that does not"
+        )
+    for n, s in enumerate(trip.stops, start=1):
+        if stations.country[s.index] != "US":
+            notes.append(
+                f"stop {n} ({stations.name[s.index]}, {stations.city[s.index]}, "
+                f"{stations.state[s.index]}) is in Canada"
+            )
+    return notes
 
 
 def _estimated_stops_note(

@@ -86,6 +86,8 @@ class RouteView(APIView):
                     corridor_mi=v["corridor_mi"],
                     stop_penalty_usd=v["stop_penalty_usd"],
                     detour_mode=v["detour_mode"],
+                    stay_in_us=v["stay_in_us"],
+                    avoid_ferries=v["avoid_ferries"],
                 )
             )
         except LocationError as e:
