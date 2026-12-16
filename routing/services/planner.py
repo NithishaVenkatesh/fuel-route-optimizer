@@ -216,16 +216,13 @@ class Planner:
         re-plans. Round 2 runs only if the new plan picked a station that has not
         been measured. Stations never measured keep the calibrated estimate.
         """
+        out_of_calls = False
         for _ in range(MATRIX_ROUNDS):
             ask = _to_measure(cands, plan, measured)
             if not ask:
                 break
             if log.external_calls >= MAX_PROVIDER_CALLS:
-                warnings.append(
-                    f"detours of {len([k for k in ask if k not in measured])} station(s) "
-                    f"estimated, not measured: the request had used its "
-                    f"{MAX_PROVIDER_CALLS} provider calls"
-                )
+                out_of_calls = True
                 break
             queries = [
                 DetourQuery(
@@ -240,13 +237,15 @@ class Planner:
                 real = self.routes.road_detours(route, queries, log)
             except Unavailable as exc:
                 warnings.append(f"road detours unavailable ({exc}); used the calibrated estimate")
-                break
+                return cands, plan, start_fuel_mi
             measured.update(zip(ask, real, strict=True))
             cands = [
                 replace(c, detour_mi=v / 2) if (v := measured.get(c.key)) is not None else c
                 for c in cands
             ]
             plan, start_fuel_mi = self._solve(cands, route, req)
+        if note := _estimated_stops_note(plan, measured, out_of_calls):
+            warnings.append(note)
         return cands, plan, start_fuel_mi
 
     def _optimise(
@@ -327,6 +326,23 @@ class Planner:
             candidates_considered=n_cands,
             calls=log,
         )
+
+
+def _estimated_stops_note(
+    plan: Plan, measured: dict[int, float | None], out_of_calls: bool
+) -> str | None:
+    """Say how many of the chosen stops still have an estimated detour, and why."""
+    keys = [p.candidate.key for p in plan.purchases]
+    estimated = [k for k in keys if measured.get(k) is None]
+    if not estimated:
+        return None
+    if out_of_calls:
+        why = f"the request had used its {MAX_PROVIDER_CALLS} provider calls"
+    elif all(k in measured for k in estimated):
+        why = "the road network could not reach the station"
+    else:
+        why = f"the re-planned route chose new stations after {MATRIX_ROUNDS} measuring rounds"
+    return f"{len(estimated)} of {len(keys)} stop detours estimated, not measured: {why}"
 
 
 def _to_measure(cands: list[Candidate], plan: Plan, measured: dict[int, float | None]) -> list[int]:

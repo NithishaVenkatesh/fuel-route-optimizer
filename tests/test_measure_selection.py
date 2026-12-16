@@ -1,5 +1,5 @@
 from routing.optimizer.types import Candidate, Plan, Purchase
-from routing.services.planner import MATRIX_STATIONS, _to_measure
+from routing.services.planner import MATRIX_STATIONS, _estimated_stops_note, _to_measure
 
 
 def plan_of(*stops):
@@ -39,3 +39,29 @@ def test_rivals_more_than_the_price_slack_pricier_are_skipped():
     s = Candidate(1, 100.0, 3.00)
     ok, too_pricey = Candidate(2, 105.0, 3.10), Candidate(3, 105.0, 3.11)
     assert _to_measure([s, ok, too_pricey], plan_of(s), {}) == [1, 2]
+
+
+def test_no_note_when_every_chosen_stop_was_measured():
+    a, b = Candidate(1, 100.0, 3.0), Candidate(2, 500.0, 3.0)
+    assert _estimated_stops_note(plan_of(a, b), {1: 0.4, 2: 1.0}, out_of_calls=False) is None
+
+
+def test_note_counts_chosen_stops_not_rivals():
+    a, b, c = Candidate(1, 100.0, 3.0), Candidate(2, 500.0, 3.0), Candidate(3, 900.0, 3.0)
+    # Two of three stops unmeasured; the rivals that were never asked don't count.
+    note = _estimated_stops_note(plan_of(a, b, c), {1: 0.4}, out_of_calls=True)
+    assert note == (
+        "2 of 3 stop detours estimated, not measured: the request had used its 3 provider calls"
+    )
+
+
+def test_note_names_an_unreachable_station():
+    a, b = Candidate(1, 100.0, 3.0), Candidate(2, 500.0, 3.0)
+    note = _estimated_stops_note(plan_of(a, b), {1: 0.4, 2: None}, out_of_calls=False)
+    assert note is not None and note.startswith("1 of 2") and "could not reach" in note
+
+
+def test_note_names_a_replan_after_the_last_round():
+    a, b = Candidate(1, 100.0, 3.0), Candidate(2, 500.0, 3.0)
+    note = _estimated_stops_note(plan_of(a, b), {1: 0.4}, out_of_calls=False)
+    assert note is not None and note.startswith("1 of 2") and "measuring rounds" in note

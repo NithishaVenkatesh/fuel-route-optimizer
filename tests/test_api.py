@@ -505,7 +505,11 @@ def test_free_text_endpoints_leave_no_call_for_measuring_detours(client, make_pl
     meta = body["meta"]
     assert meta["external_calls"] == 3 and meta["matrix_calls"] == 0
     assert {s["detour_source"] for s in body["fuel_stops"]} == {"estimate"}
-    assert any("3 provider calls" in w for w in meta["warnings"])
+    n = len(body["fuel_stops"])
+    assert (
+        f"{n} of {n} stop detours estimated, not measured: the request had used its 3 "
+        "provider calls" in meta["warnings"]
+    )
 
 
 @pytest.mark.parametrize("store", [falling_price_rows], indirect=True)
