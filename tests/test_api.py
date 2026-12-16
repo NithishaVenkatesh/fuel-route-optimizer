@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from routing import wiring
 from routing.data.stations import COLUMNS, StationStore
+from routing.geo.detour import estimate_detour_mi
 from routing.services.planner import Planner, Vehicle
 from routing.services.routes import RouteService
 from routing.services.snap import SnapIndex
@@ -106,9 +107,11 @@ def test_happy_path_contract(client, make_planner):
     assert Decimal(fuel["total_cost"]) == Decimal(fuel["purchased_cost"]) + Decimal(
         fuel["starting_fuel_value"]
     )
-    # "Empty" = on reserve: 2 x 3 mi corridor x 1.3 circuity = 7.8 mi = 0.78 gal at $4.00.
-    assert fuel["starting_fuel_used_gallons"] == "0.780"
-    assert fuel["starting_fuel_value"] == "3.12"
+    # "Empty" = on reserve: the calibrated detour to a station at the 3 mi corridor
+    # edge (6.698 mi) = 0.670 gal, valued at the $4.00 origin price.
+    assert float(estimate_detour_mi(3.0)) == pytest.approx(6.698)
+    assert fuel["starting_fuel_used_gallons"] == "0.670"
+    assert fuel["starting_fuel_value"] == "2.68"
     lat, _lon = polyline.decode(body["route"]["polyline"])
     assert lat[0] == pytest.approx(LAT0) and lat[-1] == pytest.approx(LAT1)
     assert body["meta"]["external_calls"] == 1
@@ -119,9 +122,20 @@ def test_cheapest_reachable_plan_is_chosen(client, make_planner):
     make_planner()
     stops = get(client, start=START, finish=FINISH, start_fuel=0).json()["fuel_stops"]
     by_name = {s["name"]: Decimal(s["gallons"]) for s in stops}
-    # Buy just enough at the pricey origin to reach the cheap station 103.6 mi on
-    # (less the 7.8 mi reserve, plus the short detours), then fill there.
-    assert by_name["ORIGIN FUEL"] == pytest.approx(Decimal("9.6"), abs=Decimal("0.1"))
+    origin, cheap = (
+        next(s for s in stops if s["name"] == n) for n in ("ORIGIN FUEL", "CHEAP JOE'S")
+    )
+    # Buy just enough at the pricey origin to reach the cheap station. From a tank
+    # holding only the reserve: drive to the origin pump and back onto the route
+    # (its whole detour), on to the cheap station's mile, then out to its pump
+    # (half its detour). Rounding of the reported miles allows ~0.01 gal.
+    need_mi = (
+        cheap["mile_marker"]
+        + origin["detour_mi"]
+        + cheap["detour_mi"] / 2
+        - float(estimate_detour_mi(3.0))
+    )
+    assert float(by_name["ORIGIN FUEL"]) == pytest.approx(need_mi / 10, abs=0.01)
     assert "MIDWAY" not in by_name
 
 

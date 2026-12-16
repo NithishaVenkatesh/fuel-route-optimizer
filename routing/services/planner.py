@@ -6,10 +6,9 @@ import time
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-import numpy as np
-
 from routing.data.stations import StationStore
-from routing.geo.corridor import match_stations
+from routing.geo.corridor import Matches, match_stations
+from routing.geo.detour import estimate_detour_mi
 from routing.geo.endpoints import Point
 from routing.optimizer.dp import plan_with_detours
 from routing.optimizer.types import Candidate, Infeasible, Plan, TooFewStops
@@ -46,7 +45,8 @@ class TripRequest:
 class Stop:
     index: int  # into the station store
     position_mi: float
-    offroute_mi: float
+    offroute_mi: float  # straight line from the route
+    detour_mi: float  # extra miles driven for this stop, out and back
     gallons: Decimal
     cost: Decimal
 
@@ -83,8 +83,6 @@ class Planner:
     routes: RouteService
     stations: StationStore
     vehicle: Vehicle = field(default_factory=Vehicle)
-    # Road detour is longer than the straight line from the route to the station.
-    detour_circuity: float = 1.3
 
     def plan(self, req: TripRequest) -> Trip:
         t0 = time.perf_counter()
@@ -101,12 +99,14 @@ class Planner:
         m = match_stations(
             route.lat, route.lon, self.stations.points, req.corridor_mi, route.distance_mi
         )
+        # Candidate.detour_mi is one leg (out, or back); the estimate is the round trip.
+        legs = estimate_detour_mi(m.offroute_mi) / 2
         cands = [
             Candidate(
                 key=k,
                 position_mi=float(m.position_mi[k]),
                 price=float(self.stations.price[m.station[k]]),
-                detour_mi=float(m.offroute_mi[k]) * self.detour_circuity,
+                detour_mi=float(legs[k]),
             )
             for k in range(len(m.station))
         ]
@@ -115,13 +115,13 @@ class Planner:
         t3 = time.perf_counter()
         # "Empty" means on reserve: enough to reach a pump at the edge of the corridor.
         # Without it no off-road station at the origin is reachable from a dry tank.
-        reserve_mi = min(2 * req.corridor_mi * self.detour_circuity, self.vehicle.range_mi)
+        reserve_mi = min(float(estimate_detour_mi(req.corridor_mi)), self.vehicle.range_mi)
         start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
         penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
         plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
         timings["optimise"] = _ms(t3)
 
-        trip = self._account(a, b, route, plan, m.station, len(cands), log, start_fuel_mi)
+        trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi)
         timings["total"] = _ms(t0)
         trip.timings_ms = timings
         return trip
@@ -159,7 +159,7 @@ class Planner:
         b: Point,
         route: Route,
         plan: Plan,
-        station_of: np.ndarray,
+        m: Matches,
         n_cands: int,
         log: CallLog,
         start_fuel_mi: float,
@@ -170,9 +170,10 @@ class Planner:
             c = p.candidate
             stops.append(
                 Stop(
-                    index=int(station_of[c.key]),
+                    index=int(m.station[c.key]),
                     position_mi=c.position_mi,
-                    offroute_mi=c.detour_mi / self.detour_circuity,
+                    offroute_mi=float(m.offroute_mi[c.key]),
+                    detour_mi=2 * c.detour_mi,
                     gallons=gallons(p.gallons(v.mpg)),
                     cost=money(p.cost(v.mpg)),
                 )

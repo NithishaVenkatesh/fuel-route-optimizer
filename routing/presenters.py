@@ -26,6 +26,7 @@ def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
                 "lon": round(float(store.lon[i]), 6),
                 "mile_marker": round(s.position_mi, 1),
                 "offroute_mi": round(s.offroute_mi, 2),
+                "detour_mi": round(s.detour_mi, 2),
                 "price_per_gallon": round(float(store.price[i]), 3),
                 "price_range": [
                     round(float(store.price_min[i]), 3),
