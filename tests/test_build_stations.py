@@ -13,7 +13,7 @@ from routing.geo.pois import PoiIndex
 
 
 def sp(opis_id, name, address, city, state):
-    return StationPrice(opis_id, name, address, city, state, "US", 0, 3.5, 3.5, 3.5, 1)
+    return StationPrice(opis_id, name, address, city, state, "US", 3.5, 3.5, 3.5, 1)
 
 
 @pytest.fixture

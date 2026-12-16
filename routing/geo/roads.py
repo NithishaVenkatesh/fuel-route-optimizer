@@ -21,9 +21,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# Kinds of numbered route. "ANY" (a bare "HWY 69") matches a state or US route.
-KINDS = ("I", "US", "SR", "CR", "FM", "ANY")
-
 
 @dataclass(frozen=True, slots=True)
 class RoadRef:
@@ -174,12 +171,15 @@ def osm_refs(ref_tag: str) -> list[RoadRef]:
     return out
 
 
-def ref_matches(want: RoadRef, have: RoadRef) -> bool:
-    if want.number != have.number:
-        return False
-    if want.kind == "ANY":
-        return have.kind in ("US", "SR")
-    return want.kind == have.kind
+def lookup_keys(want: RoadRef) -> list[str]:
+    """Index keys a wanted ref can match. A bare "HWY 69" (kind ANY) means a US or
+    state route numbered 69, never an interstate or county road."""
+    kinds = ("US", "SR") if want.kind == "ANY" else (want.kind,)
+    return [f"{k}:{want.number}" for k in kinds]
+
+
+def ref_key(have: RoadRef) -> str:
+    return f"{have.kind}:{have.number}"
 
 
 # Street names --------------------------------------------------------------------

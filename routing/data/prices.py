@@ -32,7 +32,6 @@ class StationPrice:
     city: str
     state: str
     country: str
-    rack_id: int
     price: float
     price_min: float
     price_max: float
@@ -109,7 +108,6 @@ def parse_rows(
                 city=row["City"],
                 state=state,
                 country="CA" if state in CANADIAN_PROVINCES else "US",
-                rack_id=int(row["Rack ID"]) if row["Rack ID"].isdigit() else 0,
                 price=round(float(agg(prices)), 6),
                 price_min=min(prices),
                 price_max=max(prices),

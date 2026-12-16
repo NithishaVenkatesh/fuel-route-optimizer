@@ -58,6 +58,21 @@ def test_readyz_reports_missing_key(client, settings, monkeypatch):
     assert client.get("/readyz").status_code == 200
 
 
+def test_readyz_reports_the_providers_remaining_quota(client, settings, monkeypatch):
+    from types import SimpleNamespace
+
+    from routing import readiness, wiring
+
+    monkeypatch.setattr(readiness, "_ready", True)
+    settings.ORS_API_KEY = "k"
+    fake = SimpleNamespace(
+        routes=SimpleNamespace(client=SimpleNamespace(rate_remaining={"matrix": 480}))
+    )
+    monkeypatch.setattr(wiring, "planner", lambda: fake)
+    body = client.get("/readyz").json()
+    assert body == {"status": "ready", "provider_quota_remaining": {"matrix": 480}}
+
+
 def test_the_suite_cannot_reach_the_network():
     import httpx
 

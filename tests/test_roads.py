@@ -3,10 +3,11 @@ import pytest
 from routing.geo.roads import (
     RoadGroup,
     RoadRef,
+    lookup_keys,
     normalise_street,
     osm_refs,
     parse_address,
-    ref_matches,
+    ref_key,
 )
 
 
@@ -71,12 +72,11 @@ def test_osm_refs(tag, refs):
     assert osm_refs(tag) == refs
 
 
-def test_ref_matching():
-    assert ref_matches(RoadRef("US", "79"), RoadRef("US", "79"))
-    assert not ref_matches(RoadRef("US", "79"), RoadRef("SR", "79"))
-    assert ref_matches(RoadRef("ANY", "69"), RoadRef("SR", "69"))
-    assert ref_matches(RoadRef("ANY", "69"), RoadRef("US", "69"))
-    assert not ref_matches(RoadRef("ANY", "69"), RoadRef("I", "69"))
+def test_lookup_keys():
+    assert lookup_keys(RoadRef("US", "79")) == ["US:79"]
+    assert ref_key(RoadRef("SR", "79")) not in lookup_keys(RoadRef("US", "79"))
+    # A bare "HWY 69" is a US or state route, never an interstate or county road.
+    assert lookup_keys(RoadRef("ANY", "69")) == ["US:69", "SR:69"]
 
 
 @pytest.mark.parametrize(

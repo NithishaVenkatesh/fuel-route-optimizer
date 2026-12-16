@@ -39,7 +39,12 @@ def readyz(request: HttpRequest) -> JsonResponse:
             return JsonResponse({"status": "not ready", "reason": str(exc)}, status=503)
     if not settings.ORS_API_KEY:
         return JsonResponse({"status": "not ready", "reason": "ORS_API_KEY is not set"}, status=503)
-    return JsonResponse({"status": "ready"})
+    from routing.wiring import planner
+
+    # What the provider said was left of today's quota on its last response, per
+    # service. Empty until the first call after a restart.
+    quota = dict(planner().routes.client.rate_remaining)
+    return JsonResponse({"status": "ready", "provider_quota_remaining": quota})
 
 
 def _error(status: int, code: str, message: str, **extra: Any) -> Response:
