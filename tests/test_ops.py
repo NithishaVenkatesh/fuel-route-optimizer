@@ -86,3 +86,37 @@ def test_no_database_is_configured(settings):
     # With DATABASES = {} Django installs its "dummy" backend, which refuses queries.
     assert settings.DATABASES["default"]["ENGINE"] == "django.db.backends.dummy"
     assert "django.contrib.contenttypes" not in settings.INSTALLED_APPS
+
+
+def test_warm_up_loads_the_data_and_marks_ready(monkeypatch):
+    from routing import readiness
+
+    monkeypatch.setattr(readiness, "_ready", False)
+    assert not readiness.is_ready()
+    readiness.warm_up()
+    assert readiness.is_ready()
+
+
+def test_readyz_warms_up_on_demand_and_reports_a_broken_data_file(client, settings, monkeypatch):
+    from routing import readiness
+
+    monkeypatch.setattr(readiness, "_ready", False)
+    settings.ORS_API_KEY = "k"
+
+    def broken() -> None:
+        raise OSError("data/stations.csv: No such file")
+
+    monkeypatch.setattr(readiness, "warm_up", broken)
+    r = client.get("/readyz")
+    assert r.status_code == 503 and "stations.csv" in r.json()["reason"]
+
+
+def test_preload_failure_does_not_take_the_process_down(monkeypatch, caplog):
+    from django.apps import apps
+
+    from routing import readiness
+
+    monkeypatch.setenv("PRELOAD_DATA", "1")
+    monkeypatch.setattr(readiness, "warm_up", lambda: (_ for _ in ()).throw(ValueError("bad row")))
+    apps.get_app_config("routing").ready()  # must not raise
+    assert "data preload failed" in caplog.text

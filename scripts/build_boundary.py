@@ -20,12 +20,12 @@ OUT = Path(__file__).resolve().parent.parent / "data" / "us_boundary.wkb"
 BUFFER_DEG = 0.002
 
 
-def main(shp: str) -> None:
+def main(shp: str, out: Path = OUT) -> None:
     reader = shapefile.Reader(shp)
     geom = shapely.union_all([shape(s.__geo_interface__) for s in reader.shapes()])
     geom = shapely.simplify(geom.buffer(BUFFER_DEG), 0.0005)
-    OUT.write_bytes(shapely.to_wkb(geom))
-    print(f"{OUT.name}: {OUT.stat().st_size} bytes, valid={geom.is_valid}")
+    out.write_bytes(shapely.to_wkb(geom))
+    print(f"{out.name}: {out.stat().st_size} bytes, valid={geom.is_valid}")
 
 
 if __name__ == "__main__":

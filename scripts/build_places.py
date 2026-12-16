@@ -39,7 +39,7 @@ GEONAMES_CA_ADMIN = {
 OUT = Path(__file__).resolve().parent.parent / "data"
 
 
-def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
+def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str, out_dir: Path = OUT) -> None:
     """Census places decide *which* town a name means; GeoNames says *where downtown is*.
 
     * The Census picks the town: GeoNames populations are unreliable for homonyms
@@ -89,7 +89,7 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
             g = max(cands, key=lambda c: c[2])
             best[key] = (g[0], g[1], g[2], "geonames")
 
-    with gzip.open(OUT / "places.csv.gz", "wt", newline="", encoding="utf-8") as fh:
+    with gzip.open(out_dir / "places.csv.gz", "wt", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["name", "state", "lat", "lon", "pop", "source"])
         for (name, state), (lat, lon, pop, src) in sorted(best.items()):
@@ -97,7 +97,7 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
 
     with (
         open(zcta_txt, encoding="utf-8") as fh,
-        gzip.open(OUT / "zcta.csv.gz", "wt", newline="", encoding="utf-8") as out,
+        gzip.open(out_dir / "zcta.csv.gz", "wt", newline="", encoding="utf-8") as out,
     ):
         w = csv.writer(out)
         w.writerow(["zip", "lat", "lon"])
@@ -108,4 +108,5 @@ def main(places_txt: str, zcta_txt: str, us_txt: str, ca_txt: str) -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    places_txt, zcta_txt, us_txt, ca_txt = sys.argv[1:5]
+    main(places_txt, zcta_txt, us_txt, ca_txt)
