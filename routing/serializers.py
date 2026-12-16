@@ -40,6 +40,15 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
         ),
     )
     format = serializers.ChoiceField(choices=["json", "html"], required=False, default="json")
+    geometry = serializers.ChoiceField(
+        choices=["polyline", "geojson"],
+        required=False,
+        default="polyline",
+        help_text=(
+            "polyline (default): Google encoded polyline, precision 5, about 6x smaller. "
+            "geojson: a GeoJSON LineString instead. The route comes in one form, not both."
+        ),
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if "start_fuel" in attrs and "start_fuel_gal" in attrs:

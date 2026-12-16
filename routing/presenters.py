@@ -9,7 +9,7 @@ from routing.services.planner import FEWER_STOPS_USD, Trip
 from routing.upstream import polyline_encode
 
 
-def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
+def trip_to_json(trip: Trip, store: StationStore, geometry: str = "polyline") -> dict[str, Any]:
     r = trip.route
     alt = trip.fewer_stops
     return {
@@ -27,16 +27,7 @@ def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
             "fuel_stops": _stops(alt, store),
             "fuel": _fuel(alt),
         },
-        "route": {
-            "polyline": polyline_encode.encode(r.lat, r.lon),
-            "geojson": {
-                "type": "LineString",
-                "coordinates": [
-                    [round(float(lo), 5), round(float(la), 5)]
-                    for la, lo in zip(r.lat, r.lon, strict=True)
-                ],
-            },
-        },
+        "route": _geometry(trip, geometry),
         "meta": {
             "external_calls": trip.calls.external_calls,
             "geocode_calls": trip.calls.geocode_calls,
@@ -49,6 +40,16 @@ def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
             "warnings": [*r.warnings, *trip.warnings],
         },
     }
+
+
+def _geometry(trip: Trip, kind: str) -> dict[str, Any]:
+    r = trip.route
+    if kind == "geojson":
+        coords = [
+            [round(float(lo), 5), round(float(la), 5)] for la, lo in zip(r.lat, r.lon, strict=True)
+        ]
+        return {"geojson": {"type": "LineString", "coordinates": coords}}
+    return {"polyline": polyline_encode.encode(r.lat, r.lon)}
 
 
 def _fuel(trip: Trip) -> dict[str, str]:

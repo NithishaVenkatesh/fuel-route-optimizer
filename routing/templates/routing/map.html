@@ -73,7 +73,21 @@
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
   }).addTo(map);
-  const line = trip.route.geojson.coordinates.map(([lon, lat]) => [lat, lon]);
+  // Google encoded polyline, precision 5 -> [[lat, lon], ...]
+  function decodePolyline(s) {
+    const out = []; let i = 0, lat = 0, lon = 0;
+    while (i < s.length) {
+      for (const k of [0, 1]) {
+        let shift = 0, value = 0, b;
+        do { b = s.charCodeAt(i++) - 63; value |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+        const d = value & 1 ? ~(value >> 1) : value >> 1;
+        if (k === 0) lat += d; else lon += d;
+      }
+      out.push([lat / 1e5, lon / 1e5]);
+    }
+    return out;
+  }
+  const line = decodePolyline(trip.route.polyline);
   const poly = L.polyline(line, { weight: 5 }).addTo(map);
   map.fitBounds(poly.getBounds(), { padding: [20, 20] });
   L.marker([trip.start.lat, trip.start.lon]).addTo(map).bindTooltip("Start");

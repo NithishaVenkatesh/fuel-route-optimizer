@@ -110,7 +110,9 @@ class RouteView(APIView):
             log.warning("upstream unavailable: %s", e)
             return _error(503, "upstream_unavailable", "routing provider is unavailable, try again")
 
-        body = trip_to_json(trip, planner.stations)
+        # The map page decodes the polyline itself, so it always gets the small form.
+        geometry = "polyline" if v["format"] == "html" else v["geometry"]
+        body = trip_to_json(trip, planner.stations, geometry)
         if v["format"] == "html":
             return render(request._request, "routing/map.html", {"trip": body}, status=200)
         return Response(body)

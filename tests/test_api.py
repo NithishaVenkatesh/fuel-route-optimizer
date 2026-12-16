@@ -171,6 +171,20 @@ def test_happy_path_contract(client, make_planner):
     assert set(body["meta"]["timings_ms"]) >= {"route", "match", "optimise", "total"}
 
 
+def test_route_geometry_comes_in_one_form(client, make_planner):
+    make_planner()
+    default = get(client, start=START, finish=FINISH).json()["route"]
+    assert set(default) == {"polyline"}
+    gj = get(client, start=START, finish=FINISH, geometry="geojson").json()["route"]
+    assert set(gj) == {"geojson"}
+    lat, lon = polyline.decode(default["polyline"])
+    coords = gj["geojson"]["coordinates"]
+    assert gj["geojson"]["type"] == "LineString" and len(coords) == len(lat)
+    assert coords[0] == [pytest.approx(lon[0]), pytest.approx(lat[0])]
+    bad = get(client, start=START, finish=FINISH, geometry="kml")
+    assert bad.status_code == 400 and "geometry" in bad.json()["error"]["fields"]
+
+
 def test_cheapest_reachable_plan_is_chosen(client, make_planner):
     make_planner()
     stops = get(client, start=START, finish=FINISH, start_fuel=0).json()["fuel_stops"]
