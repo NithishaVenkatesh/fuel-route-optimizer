@@ -10,9 +10,12 @@ class NetworkBlocked(RuntimeError):
 
 
 @pytest.fixture(autouse=True)
-def _no_network(monkeypatch):
+def _no_network(request, monkeypatch):
     """Tests never touch the network: a test that forgets its fake fails loudly
-    instead of quietly spending the real provider quota (or passing on a 401)."""
+    instead of quietly spending the real provider quota (or passing on a 401).
+    Only tests marked `live` (tests/test_live.py) may, and only when asked for."""
+    if request.node.get_closest_marker("live"):
+        return
 
     def refuse(self, address, *a, **kw):
         if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1", "localhost"):

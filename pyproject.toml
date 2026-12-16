@@ -30,7 +30,10 @@ dev = [
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers -m 'not live'"
+markers = [
+    "live: calls the real routing provider; run with `pytest -m live` and ORS_API_KEY set",
+]
 
 [tool.ruff]
 line-length = 100
