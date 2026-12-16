@@ -34,6 +34,13 @@ RIVAL_PRICE_SLACK = 0.10
 # The fewer-stops alternative weighs each stop at this many dollars.
 FEWER_STOPS_USD = 5.0
 
+# The route is truck-legal, but the price sheet does not say which stations a
+# tractor-trailer can pull into (36% are truck-stop chains; most others are unknown).
+TRUCK_ACCESS_NOTE = (
+    "fuel stops are chosen by price and are not checked for truck access; "
+    "some may not fit a tractor-trailer"
+)
+
 CENTS = Decimal("0.01")
 
 
@@ -208,6 +215,7 @@ class Planner:
             *_ferry_notes(route, odometer),
             *_border_notes(route, trip, self.stations),
             *warnings,
+            *([TRUCK_ACCESS_NOTE] if req.vehicle == "truck" and trip.stops else []),
         ]
         timings["total"] = _ms(t0)
         trip.timings_ms = timings

@@ -574,3 +574,17 @@ def test_vehicle_defaults_to_truck_and_reaches_the_router(client, make_planner):
     assert get(client, start=START, finish=FINISH, vehicle="car").json()["meta"]["vehicle"] == "car"
     assert ors.vehicles == ["truck", "car"]
     assert get(client, start=START, finish=FINISH, vehicle="bus").status_code == 400
+
+
+def test_a_truck_plan_says_stops_are_not_checked_for_truck_access(client, make_planner):
+    from routing.services.planner import TRUCK_ACCESS_NOTE
+
+    make_planner()
+    truck = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    car = get(client, start=START, finish=FINISH, start_fuel=0, vehicle="car").json()
+    assert truck["fuel_stops"] and TRUCK_ACCESS_NOTE in truck["meta"]["warnings"]
+    assert TRUCK_ACCESS_NOTE not in car["meta"]["warnings"]
+    page = client.get(
+        "/api/v1/route", {"start": START, "finish": FINISH, "start_fuel": 0, "format": "html"}
+    )
+    assert "not checked for truck access" in page.content.decode()
