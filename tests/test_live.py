@@ -150,8 +150,16 @@ def test_free_text_addresses_are_geocoded():
         start="1600 Pennsylvania Ave NW, Washington, DC", finish="Empire State Building, New York"
     )
     assert status == 200 and b["meta"]["geocode_calls"] == 2
-    assert 200 < b["distance_mi"] < 260
+    # A 13.5 ft semi is too tall for the Lincoln and Holland tunnels, so the truck
+    # comes in from the north (~307 mi); a car takes the tunnel (~230 mi).
+    assert 280 < b["distance_mi"] < 330
     assert b["meta"]["external_calls"] <= 3
+    status, car = route(
+        start="1600 Pennsylvania Ave NW, Washington, DC",
+        finish="Empire State Building, New York",
+        vehicle="car",
+    )
+    assert status == 200 and 200 < car["distance_mi"] < 260
 
 
 def test_estimate_mode_is_one_call_and_says_so():
@@ -208,3 +216,14 @@ def test_a_ferry_is_part_of_the_route_unless_avoided():
     replay(b, settings.VEHICLE_RANGE_MI)
     status, road = route(start="38.9351,-74.9060", finish="38.7746,-75.1393", avoid_ferries="true")
     assert status == 200 and road["ferry_mi"] == 0 and road["distance_mi"] > 150
+
+
+def test_a_truck_keeps_off_the_parkways_a_car_takes():
+    # New York's parkways ban trucks: the truck route is longer and slower.
+    status, truck = route(start="New York, NY", finish="Boston, MA")
+    assert status == 200 and truck["meta"]["vehicle"] == "truck"
+    status, car = route(start="New York, NY", finish="Boston, MA", vehicle="car")
+    assert status == 200 and car["meta"]["vehicle"] == "car"
+    assert truck["duration_h"] > car["duration_h"]
+    assert truck["route"] != car["route"]
+    replay(truck, settings.VEHICLE_RANGE_MI)
