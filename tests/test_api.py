@@ -85,6 +85,7 @@ class StraightRoad:
     def __init__(self, fail=None, access=None, matrix_fail=None, ferries=()):
         self.fail = fail
         self.ferries = tuple(ferries)  # vertex ranges of the 200-vertex road
+        self.vehicles: list[str] = []
         self.calls = 0
         self.matrix_calls: list[int] = []
         self.access = access or {}
@@ -95,7 +96,7 @@ class StraightRoad:
             return 0.0
         return self.access.get(round(p[0], 3), self.ACCESS_MI)
 
-    def matrix(self, pts, sources, destinations):
+    def matrix(self, pts, sources, destinations, vehicle="truck"):
         self.matrix_calls.append(len(sources) // 2)
         if self.matrix_fail:
             raise self.matrix_fail
@@ -107,8 +108,9 @@ class StraightRoad:
             for i in sources
         ]
 
-    def route(self, pts, avoid_borders=False, avoid_ferries=False):
+    def route(self, pts, avoid_borders=False, avoid_ferries=False, vehicle="truck"):
         self.calls += 1
+        self.vehicles.append(vehicle)
         if self.fail:
             raise self.fail
         (a_lat, _a_lon), (b_lat, _b_lon) = pts[0], pts[-1]

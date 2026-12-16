@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import numpy as np
@@ -54,6 +55,28 @@ class RouteTooLong(UpstreamError):
 FERRY_WAYTYPE = 9
 US_COUNTRY_ID = 214
 COUNTRY_NAMES = {35: "Canada", 128: "Mexico"}
+
+# Routing profile per vehicle. A truck routes as a US tractor-trailer at the federal
+# limits (13.5 ft tall, 8.5 ft wide, 72 ft long, 80,000 lb, 20,000 lb a single axle),
+# so it keeps off truck-banned parkways, low bridges and weight-limited roads.
+Vehicle = Literal["truck", "car"]
+PROFILES: dict[str, str] = {"truck": "driving-hgv", "car": "driving-car"}
+TRUCK_RESTRICTIONS = {
+    "height": 4.11,
+    "width": 2.59,
+    "length": 21.95,
+    "weight": 36.29,
+    "axleload": 9.07,
+}
+_PROFILE_IN_URL = re.compile(r"/driving-[a-z]+(?=/|$)")
+
+
+def for_vehicle(url: str, vehicle: Vehicle) -> str:
+    """The provider URL with its profile segment set for the vehicle."""
+    if not _PROFILE_IN_URL.search(url):
+        raise ValueError(f"no /driving-<profile> segment in {url!r}")
+    return _PROFILE_IN_URL.sub("/" + PROFILES[vehicle], url, count=1)
+
 
 Span = tuple[int, int]  # [from, to] vertex indices into the geometry
 
@@ -113,6 +136,7 @@ class OrsClient:
         points: list[tuple[float, float]],
         avoid_borders: bool = False,
         avoid_ferries: bool = False,
+        vehicle: Vehicle = "truck",
     ) -> Route:
         """points: [(lat, lon), ...] start, optional vias, finish.
 
@@ -132,13 +156,17 @@ class OrsClient:
             "extra_info": ["waytype", "countryinfo"],
         }
         options: dict[str, Any] = {}
+        if vehicle == "truck":
+            options["vehicle_type"] = "hgv"
+            options["profile_params"] = {"restrictions": dict(TRUCK_RESTRICTIONS)}
         if avoid_borders:
             options["avoid_borders"] = "all"
         if avoid_ferries:
             options["avoid_features"] = ["ferries"]
         if options:
             body["options"] = options
-        data = self._send("POST", self.directions_url, json=body, kind="directions")
+        url = for_vehicle(self.directions_url, vehicle)
+        data = self._send("POST", url, json=body, kind="directions")
         routes = data.get("routes") or []
         if not routes:
             raise Unavailable("router returned no routes")
@@ -174,7 +202,11 @@ class OrsClient:
 
     # -- matrix -----------------------------------------------------------
     def matrix(
-        self, points: list[tuple[float, float]], sources: list[int], destinations: list[int]
+        self,
+        points: list[tuple[float, float]],
+        sources: list[int],
+        destinations: list[int],
+        vehicle: Vehicle = "truck",
     ) -> list[list[float | None]]:
         """Road miles from each source to each destination; None where unroutable.
 
@@ -190,7 +222,9 @@ class OrsClient:
             "metrics": ["distance"],
             "units": "mi",
         }
-        data = self._send("POST", self.matrix_url, json=body, kind="matrix")
+        # The matrix takes the profile but not the dimensions: a station's access road
+        # is measured as a truck road, without the height and weight limits.
+        data = self._send("POST", for_vehicle(self.matrix_url, vehicle), json=body, kind="matrix")
         rows = data.get("distances")
         if not isinstance(rows, list) or len(rows) != len(sources):
             raise Unavailable("matrix returned no distances")

@@ -28,7 +28,7 @@ from django.core.cache import BaseCache
 
 from routing.geo.corridor import haversine_mi
 from routing.geo.endpoints import FreeText, LocationError, OutsideUSA, Point, in_usa, parse_endpoint
-from routing.upstream.ors import OrsClient, PointNotRoutable, Route, Unavailable
+from routing.upstream.ors import OrsClient, PointNotRoutable, Route, Unavailable, Vehicle
 
 from .snap import SnapIndex
 
@@ -48,6 +48,7 @@ SPLIT_ABOVE_GREAT_CIRCLE_MI = 5900 / 1.609344
 class RouteOptions:
     stay_in_us: bool = False  # never cross a national border
     avoid_ferries: bool = False  # never board a ferry
+    vehicle: Vehicle = "truck"
 
 
 class BudgetExhausted(Unavailable):
@@ -137,13 +138,14 @@ class RouteService:
         log: CallLog,
         stay_in_us: bool = False,
         avoid_ferries: bool = False,
+        vehicle: Vehicle = "truck",
     ) -> Route:
-        opts = RouteOptions(stay_in_us, avoid_ferries)
+        opts = RouteOptions(stay_in_us, avoid_ferries, vehicle)
         # ~100 m grid: nearby inputs share a cache entry. "v2": routes now carry
         # ferry and country spans, so older cached ones are not reused.
         key = _key(
             "route", "v2", round(a.lat, 3), round(a.lon, 3), round(b.lat, 3), round(b.lon, 3),
-            opts.stay_in_us, opts.avoid_ferries,
+            opts.stay_in_us, opts.avoid_ferries, opts.vehicle,
         )  # fmt: skip
         cached = self.cache.get(key)
         if cached is not None:
@@ -223,12 +225,19 @@ class RouteService:
         self._spend("directions", self.daily_directions_budget)
         log.directions_calls += 1
         return self.client.route(
-            pts, avoid_borders=opts.stay_in_us, avoid_ferries=opts.avoid_ferries
+            pts,
+            avoid_borders=opts.stay_in_us,
+            avoid_ferries=opts.avoid_ferries,
+            vehicle=opts.vehicle,
         )
 
     # -- road detours -----------------------------------------------------
     def road_detours(
-        self, route: Route, stations: list[DetourQuery], log: CallLog
+        self,
+        route: Route,
+        stations: list[DetourQuery],
+        log: CallLog,
+        vehicle: Vehicle = "truck",
     ) -> list[float | None]:
         """Measured extra road miles for each station: out, and back onto the route.
 
@@ -248,7 +257,7 @@ class RouteService:
             a = point_at(route, cum, q.position_mi - reach)
             b = point_at(route, cum, q.position_mi + reach)
             gates.append((a, b))
-            keys.append(_key("detour", round(q.lat, 5), round(q.lon, 5), *_r3(a), *_r3(b)))
+            keys.append(_key("detour", vehicle, round(q.lat, 5), round(q.lon, 5), *_r3(a), *_r3(b)))
         found = self.cache.get_many(keys)
         todo = [i for i, k in enumerate(keys) if k not in found]
         if todo:
@@ -260,7 +269,7 @@ class RouteService:
             )
             self._spend("matrix", self.daily_matrix_budget)
             log.matrix_calls += 1
-            m = self.client.matrix(pts, list(range(2 * n)), list(range(n, 3 * n)))
+            m = self.client.matrix(pts, list(range(2 * n)), list(range(n, 3 * n)), vehicle)
             fresh: dict[str, float | None] = {}
             for t, i in enumerate(todo):
                 a_s, s_b, a_b = m[t][t], m[n + t][n + t], m[t][n + t]

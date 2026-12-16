@@ -16,7 +16,7 @@ from routing.upstream.ors import (
 )
 
 FIX = Path(__file__).parent / "fixtures"
-DIRECTIONS = "https://ors.test/v2/directions/driving-car/json"
+DIRECTIONS = "https://ors.test/v2/directions/driving-hgv/json"
 GEOCODE = "https://ors.test/pelias/v1/search"
 KEY = "test-key-123"
 
@@ -168,7 +168,7 @@ def test_key_never_logged(client, caplog):
 def test_configured_endpoint_matches_the_response_format_we_parse(settings):
     # The client decodes an encoded polyline from the /json endpoint; /geojson returns
     # a FeatureCollection with no "routes" key and every request would fail.
-    assert settings.ORS_DIRECTIONS_URL.rstrip("/").endswith("/driving-car/json")
+    assert settings.ORS_DIRECTIONS_URL.rstrip("/").endswith("/driving-hgv/json")
     assert settings.ORS_GEOCODE_URL.rstrip("/").endswith("/pelias/v1/search")
 
 
@@ -181,7 +181,7 @@ def test_geojson_shaped_response_is_reported_not_crashing(client):
         client.route([(41.8, -87.6), (39.7, -86.1)])
 
 
-MATRIX = "https://ors.test/v2/matrix/driving-car"
+MATRIX = "https://ors.test/v2/matrix/driving-hgv"
 
 
 @pytest.fixture
@@ -259,15 +259,22 @@ def test_route_reads_ferries_and_countries_and_sends_the_options(client):
         },
         "countryinfo": {"values": [[0, 3, 214], [3, 7, 35], [7, 9, 128], [9, 20, 214]]},
     }
-    call = respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
-    r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)])
+    call = respx.post(DIRECTIONS.replace("driving-hgv", "driving-car")).mock(
+        return_value=httpx.Response(200, json=body)
+    )
+    r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)], vehicle="car")
     assert r.ferries == ((5, 9),) and r.ferry_mi == pytest.approx(10.0)
     assert r.abroad == ((3, 7, "Canada"), (7, 9, "Mexico"))
     assert r.driving_mi == pytest.approx(r.distance_mi - 10.0)
     sent = json.loads(call.calls[0].request.content)
     assert sent["extra_info"] == ["waytype", "countryinfo"] and "options" not in sent
 
-    client.route([(41.8781, -87.6298), (39.7684, -86.1581)], avoid_borders=True, avoid_ferries=True)
+    client.route(
+        [(41.8781, -87.6298), (39.7684, -86.1581)],
+        avoid_borders=True,
+        avoid_ferries=True,
+        vehicle="car",
+    )
     sent = json.loads(call.calls[1].request.content)
     assert sent["options"] == {"avoid_borders": "all", "avoid_features": ["ferries"]}
 
@@ -279,3 +286,44 @@ def test_route_without_extras_has_no_ferries_or_borders(client):
     respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
     r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)])
     assert (r.ferries, r.abroad, r.ferry_mi) == ((), (), 0.0)
+
+
+def test_for_vehicle_sets_the_profile_segment():
+    from routing.upstream.ors import for_vehicle
+
+    assert for_vehicle(DIRECTIONS, "car") == "https://ors.test/v2/directions/driving-car/json"
+    assert for_vehicle(MATRIX, "car") == "https://ors.test/v2/matrix/driving-car"
+    assert (
+        for_vehicle("https://x/v2/matrix/driving-car", "truck") == "https://x/v2/matrix/driving-hgv"
+    )
+    with pytest.raises(ValueError):
+        for_vehicle("https://x/v2/directions/json", "truck")
+
+
+@respx.mock
+def test_a_truck_is_routed_with_its_dimensions_and_a_car_without(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    truck = respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
+    car = respx.post(DIRECTIONS.replace("driving-hgv", "driving-car")).mock(
+        return_value=httpx.Response(200, json=body)
+    )
+    pts = [(41.8781, -87.6298), (39.7684, -86.1581)]
+    client.route(pts)
+    opts = json.loads(truck.calls[0].request.content)["options"]
+    assert opts["vehicle_type"] == "hgv"
+    assert opts["profile_params"]["restrictions"] == {
+        "height": 4.11, "width": 2.59, "length": 21.95, "weight": 36.29, "axleload": 9.07,
+    }  # fmt: skip
+    client.route(pts, vehicle="car")
+    assert "options" not in json.loads(car.calls[0].request.content)
+
+
+@respx.mock
+def test_the_matrix_uses_the_vehicle_profile():
+    c = OrsClient(KEY, DIRECTIONS, GEOCODE, timeout_s=1.0, retry_base_s=0.0, matrix_url=MATRIX)
+    ok = httpx.Response(200, json={"distances": [[1.0]]})
+    truck = respx.post(MATRIX).mock(return_value=ok)
+    car = respx.post(MATRIX.replace("driving-hgv", "driving-car")).mock(return_value=ok)
+    c.matrix([(1.0, 1.0), (2.0, 2.0)], [0], [1])
+    c.matrix([(1.0, 1.0), (2.0, 2.0)], [0], [1], vehicle="car")
+    assert truck.call_count == 1 and car.call_count == 1

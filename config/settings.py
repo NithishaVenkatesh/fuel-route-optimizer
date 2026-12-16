@@ -70,11 +70,11 @@ REST_FRAMEWORK = {
 ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
 ORS_DIRECTIONS_URL = os.environ.get(
     "ORS_DIRECTIONS_URL",
-    "https://api.heigit.org/openrouteservice/v2/directions/driving-car/json",
+    "https://api.heigit.org/openrouteservice/v2/directions/driving-hgv/json",
 )
 ORS_GEOCODE_URL = os.environ.get("ORS_GEOCODE_URL", "https://api.heigit.org/pelias/v1/search")
 ORS_MATRIX_URL = os.environ.get(
-    "ORS_MATRIX_URL", "https://api.heigit.org/openrouteservice/v2/matrix/driving-car"
+    "ORS_MATRIX_URL", "https://api.heigit.org/openrouteservice/v2/matrix/driving-hgv"
 )
 ORS_TIMEOUT_S = float(os.environ.get("ORS_TIMEOUT_S", "10"))
 ORS_DAILY_DIRECTIONS_BUDGET = int(os.environ.get("ORS_DAILY_DIRECTIONS_BUDGET", "1900"))

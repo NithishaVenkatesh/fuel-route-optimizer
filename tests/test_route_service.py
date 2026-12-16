@@ -24,13 +24,15 @@ class FakeOrs:
         self.delay = delay
         self.route_calls: list[list[tuple[float, float]]] = []
         self.avoid_borders: list[bool] = []
+        self.vehicles: list[str] = []
         self.geocode_calls: list[str] = []
         self._lock = threading.Lock()
 
-    def route(self, pts, avoid_borders=False, avoid_ferries=False):
+    def route(self, pts, avoid_borders=False, avoid_ferries=False, vehicle="truck"):
         with self._lock:
             self.route_calls.append(list(pts))
             self.avoid_borders.append(avoid_borders)
+            self.vehicles.append(vehicle)
         time.sleep(self.delay)
         for i, p in enumerate(pts):
             if p in self.unroutable:
@@ -221,7 +223,7 @@ class MatrixOrs(FakeOrs):
         self.matrix_calls = 0
         self.unroutable_station = unroutable_station
 
-    def matrix(self, pts, sources, destinations):
+    def matrix(self, pts, sources, destinations, vehicle="truck"):
         self.matrix_calls += 1
 
         def d(p, q):
@@ -280,3 +282,12 @@ def test_stay_in_us_reaches_the_provider_and_is_cached_separately(cache):
     svc.route(CHI, IND, CallLog(), stay_in_us=True)
     svc.route(CHI, IND, CallLog(), stay_in_us=True)  # cached
     assert ors.avoid_borders == [False, True]
+
+
+def test_each_vehicle_gets_its_own_route(cache):
+    ors = FakeOrs()
+    svc = service(ors, cache)
+    svc.route(CHI, IND, CallLog())
+    svc.route(CHI, IND, CallLog(), vehicle="car")
+    svc.route(CHI, IND, CallLog(), vehicle="car")  # cached
+    assert ors.vehicles == ["truck", "car"]
