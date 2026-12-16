@@ -70,8 +70,11 @@
 <script>
   const trip = JSON.parse(document.getElementById("trip-data").textContent);
   const map = L.map("map");
+  // The site's Referrer-Policy is same-origin, which would send tile requests with no
+  // Referer. OSM's tile policy requires one, so send the origin (not the full URL).
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
+    referrerPolicy: "strict-origin-when-cross-origin"
   }).addTo(map);
   // Google encoded polyline, precision 5 -> [[lat, lon], ...]
   function decodePolyline(s) {
