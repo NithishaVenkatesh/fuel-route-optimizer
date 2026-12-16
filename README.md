@@ -131,6 +131,43 @@ every push to `main`.
 | `WEB_CONCURRENCY` | `1`: each worker holds ~220 MB of data, and the free tier has 512 MB |
 | `PORT` | `8000` |
 
+#### How it runs
+
+```mermaid
+flowchart LR
+    client(["clients"])
+
+    subgraph render["Render free tier (the live instance)"]
+        rproxy["Render edge<br/>HTTPS"]
+        subgraph rapi["container · non-root · health check /healthz"]
+            rmaster["gunicorn --preload<br/>data loaded once"]
+            rw["1 worker · 8 threads<br/>in-memory cache"]
+            rmaster --> rw
+        end
+        rproxy --> rmaster
+    end
+
+    subgraph compose["docker compose (self-hosted)"]
+        subgraph capi["api container · non-root · HEALTHCHECK"]
+            cmaster["gunicorn --preload"]
+            cw1["worker 1 · 8 threads"]
+            cw2["worker 2 · 8 threads"]
+            cmaster --> cw1 & cw2
+        end
+        redis[("redis:7 · LRU 256 MB<br/>shared cache · locks · budgets")]
+        cw1 & cw2 <--> redis
+    end
+
+    client --> rproxy
+    client --> cmaster
+    rw & cw1 & cw2 --> ors["openrouteservice"]
+```
+
+Workers share the station arrays copy-on-write. With Redis (`REDIS_URL`), the route
+cache, the single-flight locks and the daily call budgets are shared across workers.
+Without it, as on the free instance, each process keeps its own in-memory cache, which
+empties when the instance sleeps.
+
 Any host that runs a container works the same way: the image takes its worker count
 and port from `WEB_CONCURRENCY` and `PORT`.
 
@@ -479,94 +516,6 @@ flowchart TD
     O --> P["Trip"]
 ```
 
-### Provider calls per request
-
-```mermaid
-flowchart LR
-    S(["request"]) --> Q1{"start / finish<br/>free text?"}
-    Q1 -- "coords · ZIP · City, ST" --> R0["0 geocodes"]
-    Q1 -- "address" --> R1["1 geocode each<br/>(cached 30 days)"]
-    R0 & R1 --> Q2{"route<br/>cached?"}
-    Q2 -- yes --> D0["0"]
-    Q2 -- no --> Q3{"straight-line legs<br/>> 6,000 km?"}
-    Q3 -- "no (all of the lower 48)" --> D1["1 directions"]
-    Q3 -- "yes (e.g. Key West → Anchorage)" --> D2["2 directions,<br/>split at an on-road point"]
-    D0 & D1 & D2 --> Q4{"endpoint > 350 m<br/>from a road?"}
-    Q4 -- yes --> D3["+1 directions after snapping"]
-    Q4 -- no --> M{"detour_mode=road and<br/>calls used < 3?"}
-    D3 --> M
-    M -- yes --> X["1-2 matrix calls,<br/>only up to 3 in total"]
-    M -- no --> Y["calibrated estimate,<br/>no call"]
-```
-
-### Offline data build
-
-The price sheet has names and addresses but no coordinates. Every station is placed once,
-offline, so a request never geocodes a station.
-
-```mermaid
-flowchart LR
-    sheet[/"fuel_prices.csv<br/>8,151 rows · OPIS"/] --> prices["prices.py<br/>dedupe → 6,738 stations<br/>median price + range"]
-    osm_exits[/"OSM motorway junctions<br/>per state"/] --> exits["exits.py<br/>(state, road, exit) index"]
-    osm_fuel[/"OSM amenity=fuel"/] --> pois["pois.py<br/>forecourt index"]
-    atp[/"AllThePlaces<br/>chain store locators"/] --> chains["pois.py<br/>store-number index"]
-    osm_roads[/"OSM roads near each town"/] --> roads["road_place.py<br/>crossings · on-road forecourts"]
-    census[/"Census places · ZCTAs · boundary<br/>GeoNames"/] --> placesb["build_places.py<br/>build_boundary.py"]
-    overrides[/"station_overrides.csv<br/>8 hand-pinned, sourced"/]
-
-    prices & exits & pois & chains & roads & placesb & overrides --> locate["locate.py<br/>placement cascade"]
-    locate --> out[("data/stations.csv<br/>lat · lon · method · uncertainty")]
-    placesb --> pl[("places.csv.gz · zcta.csv.gz<br/>us_boundary.wkb")]
-    out & atp --> measure["measure_placement.py<br/>p95 error per method"]
-    measure -. "sets the uncertainty table" .-> locate
-```
-
-### Station placement cascade
-
-Methods are tried from most to least precise, and the first one that succeeds wins. The
-uncertainty attached to each method is its **measured** 95th-percentile error (see
-[decision 5](#5-station-locations-built-offline-and-every-method-measured)).
-
-```mermaid
-flowchart TD
-    s(["station from the sheet"]) --> o{"hand-pinned<br/>override?"} -- yes --> O["override · ±0.1 mi"]
-    o -- no --> e{"exit in address and<br/>same-brand forecourt ≤ 1 mi?"} -- yes --> EP["exit_poi · ±0.2 mi"]
-    e -- no --> c{"brand + store # in the<br/>chain's own locator?"} -- yes --> CS["chain_store · ±0.2 mi"]
-    c -- no --> p{"brand + store # on an<br/>OSM forecourt?"} -- yes --> PS["poi_store · ±0.1 mi"]
-    p -- no --> u{"only store of the brand<br/>≤ 5 mi (locator)?"} -- yes --> CU["chain_unique · ±0.8 mi"]
-    u -- no --> x{"exit or mile marker<br/>found?"} -- yes --> EX["exit · ±3.2 mi<br/>mile_marker · ±1.5 mi"]
-    x -- no --> r{"address roads<br/>found in OSM?"}
-    r -- "forecourt at crossing" --> CP["crossing_poi · ±2.5 mi"]
-    r -- "one forecourt on road" --> RP["road_poi · ±9.0 mi"]
-    r -- "no forecourt" --> n{"only same-name<br/>station ≤ 5 mi?"}
-    n -- yes --> PN["poi_name · ±5.2 mi"]
-    n -- "no, roads cross" --> CR["crossing · ±3.8 mi"]
-    n -- "no" --> T["town · ±7.8 mi"]
-```
-
-### Deployment
-
-```mermaid
-flowchart LR
-    client(["clients"]) --> lb["reverse proxy<br/>(sets X-Request-ID)"]
-    subgraph compose["docker compose"]
-        subgraph api["api container · non-root · HEALTHCHECK /healthz"]
-            master["gunicorn master<br/>--preload: data loaded once"]
-            w1["worker 1 · 8 threads"]
-            w2["worker 2 · 8 threads"]
-            master --> w1 & w2
-        end
-        redis[("redis:7<br/>LRU, 256 MB, no persistence")]
-    end
-    lb --> master
-    w1 & w2 <--> redis
-    w1 & w2 --> ors["openrouteservice"]
-```
-
-Workers share the station arrays copy-on-write. Redis makes the route cache, the
-single-flight locks and the daily call budgets shared across workers. Without
-`REDIS_URL` each process falls back to its own in-memory cache.
-
 ---
 
 ## Design decisions
@@ -690,6 +639,26 @@ acceptable". The free tier allows 2,000 routes, 500 matrices and 3,000 geocodes 
 - **Daily budgets** (1,900 / 450 / 2,900 by default) stop requests before the provider
   would start refusing them.
 
+#### Provider calls per request
+
+```mermaid
+flowchart LR
+    S(["request"]) --> Q1{"start / finish<br/>free text?"}
+    Q1 -- "coords · ZIP · City, ST" --> R0["0 geocodes"]
+    Q1 -- "address" --> R1["1 geocode each<br/>(cached 30 days)"]
+    R0 & R1 --> Q2{"route<br/>cached?"}
+    Q2 -- yes --> D0["0"]
+    Q2 -- no --> Q3{"straight-line legs<br/>> 6,000 km?"}
+    Q3 -- "no (all of the lower 48)" --> D1["1 directions"]
+    Q3 -- "yes (e.g. Key West → Anchorage)" --> D2["2 directions,<br/>split at an on-road point"]
+    D0 & D1 & D2 --> Q4{"endpoint > 350 m<br/>from a road?"}
+    Q4 -- yes --> D3["+1 directions after snapping"]
+    Q4 -- no --> M{"detour_mode=road and<br/>calls used < 3?"}
+    D3 --> M
+    M -- yes --> X["1-2 matrix calls,<br/>only up to 3 in total"]
+    M -- no --> Y["calibrated estimate,<br/>no call"]
+```
+
 ### 4. Cache and single-flight
 
 - **Routes** are cached for 7 days on a ~100 m grid, keyed by vehicle and by the border
@@ -709,9 +678,54 @@ acceptable". The free tier allows 2,000 routes, 500 matrices and 3,000 geocodes 
 each request is not possible, and street geocoders do poorly on "exit 283" anyway.
 
 **Choice.** An offline build (`manage.py build_stations`) places each station by the most
-reliable method that works (see the [placement cascade](#station-placement-cascade)) and
+reliable method that works (see the cascade below) and
 records how it was placed. The result is committed as `data/stations.csv`, so the
 service never needs OSM or a geocoder at run time.
+
+#### Offline data build
+
+The price sheet has names and addresses but no coordinates. Every station is placed once,
+offline, so a request never geocodes a station.
+
+```mermaid
+flowchart LR
+    sheet[/"fuel_prices.csv<br/>8,151 rows · OPIS"/] --> prices["prices.py<br/>dedupe → 6,738 stations<br/>median price + range"]
+    osm_exits[/"OSM motorway junctions<br/>per state"/] --> exits["exits.py<br/>(state, road, exit) index"]
+    osm_fuel[/"OSM amenity=fuel"/] --> pois["pois.py<br/>forecourt index"]
+    atp[/"AllThePlaces<br/>chain store locators"/] --> chains["pois.py<br/>store-number index"]
+    osm_roads[/"OSM roads near each town"/] --> roads["road_place.py<br/>crossings · on-road forecourts"]
+    census[/"Census places · ZCTAs · boundary<br/>GeoNames"/] --> placesb["build_places.py<br/>build_boundary.py"]
+    overrides[/"station_overrides.csv<br/>8 hand-pinned, sourced"/]
+
+    prices & exits & pois & chains & roads & placesb & overrides --> locate["locate.py<br/>placement cascade"]
+    locate --> out[("data/stations.csv<br/>lat · lon · method · uncertainty")]
+    placesb --> pl[("places.csv.gz · zcta.csv.gz<br/>us_boundary.wkb")]
+    out & atp --> measure["measure_placement.py<br/>p95 error per method"]
+    measure -. "sets the uncertainty table" .-> locate
+```
+
+#### Station placement cascade
+
+Methods are tried from most to least precise, and the first one that succeeds wins. The
+uncertainty attached to each method is its **measured** 95th-percentile error (table
+below).
+
+```mermaid
+flowchart TD
+    s(["station from the sheet"]) --> o{"hand-pinned<br/>override?"} -- yes --> O["override · ±0.1 mi"]
+    o -- no --> e{"exit in address and<br/>same-brand forecourt ≤ 1 mi?"} -- yes --> EP["exit_poi · ±0.2 mi"]
+    e -- no --> c{"brand + store # in the<br/>chain's own locator?"} -- yes --> CS["chain_store · ±0.2 mi"]
+    c -- no --> p{"brand + store # on an<br/>OSM forecourt?"} -- yes --> PS["poi_store · ±0.1 mi"]
+    p -- no --> u{"only store of the brand<br/>≤ 5 mi (locator)?"} -- yes --> CU["chain_unique · ±0.8 mi"]
+    u -- no --> x{"exit or mile marker<br/>found?"} -- yes --> EX["exit · ±3.2 mi<br/>mile_marker · ±1.5 mi"]
+    x -- no --> r{"address roads<br/>found in OSM?"}
+    r -- "forecourt at crossing" --> CP["crossing_poi · ±2.5 mi"]
+    r -- "one forecourt on road" --> RP["road_poi · ±9.0 mi"]
+    r -- "no forecourt" --> n{"only same-name<br/>station ≤ 5 mi?"}
+    n -- yes --> PN["poi_name · ±5.2 mi"]
+    n -- "no, roads cross" --> CR["crossing · ±3.8 mi"]
+    n -- "no" --> T["town · ±7.8 mi"]
+```
 
 **Every method's error is measured, and no method grades itself**
 ([`scripts/measure_placement.py`](scripts/measure_placement.py)):
@@ -1025,6 +1039,9 @@ Measured locally against the live provider, LA → NYC (2.8k mi, ~340 candidate 
 | match stations | 60 ms | 41 ms | 25 ms |
 | optimise | 91 ms | 28 ms | 23 ms |
 | measure detours (2 matrix calls) | 2.4 s | 2.0 s | cache, 48 ms re-plan |
+
+On the free Render instance (shared CPU), the same trip takes 8.5 s cold and 2.4 s
+cached; a short trip such as DC → New York about 0.9 s.
 
 The time is almost all the provider's, and the hgv profile is the slower one. Without the
 provider, the work is matching (~25 ms) and optimising (~25 ms). Performance tests in CI
