@@ -2,10 +2,13 @@
 
 Offline, run when the sheet or the OSM extracts change:
 
-  python manage.py build_stations --exits-dir <dir of ST.json> --osm-fuel <us_fuel.json>
+  python manage.py build_stations --exits-dir <dir of ST.json> --osm-fuel <us_fuel.json> \
+      [--roads <roads.jsonl>]
 
 Exits come from per-state Overpass/Geofabrik extracts (motorway_junction + parent
-ways); OSM fuel stations from one Overpass amenity=fuel query. Neither is needed at
+ways); OSM fuel stations from one Overpass amenity=fuel query; roads (optional)
+are the OSM ways near each station's town whose ref or name its address mentions
+(extracted from Geofabrik/openstreetmap.fr PBFs). Neither is needed at
 runtime: the output CSV is committed.
 """
 
@@ -24,6 +27,7 @@ from routing.geo.exits import ExitIndex
 from routing.geo.locate import coverage, locate_station
 from routing.geo.places import default_index
 from routing.geo.pois import PoiIndex
+from routing.geo.road_place import RoadIndex
 
 
 class Command(BaseCommand):
@@ -32,6 +36,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--exits-dir", type=Path, required=True)
         parser.add_argument("--osm-fuel", type=Path, required=True)
+        parser.add_argument("--roads", type=Path, default=None)
         parser.add_argument("--prices", type=Path, default=DATA_DIR / "fuel_prices.csv")
         parser.add_argument("--overrides", type=Path, default=DATA_DIR / "station_overrides.csv")
         parser.add_argument("--out", type=Path, default=DATA_DIR / "stations.csv")
@@ -47,8 +52,9 @@ class Command(BaseCommand):
                     unc = float(r.get("uncertainty_mi") or 0.1)
                     overrides[int(r["opis_id"])] = (float(r["lat"]), float(r["lon"]), unc)
 
+        roads = RoadIndex.from_jsonl(opts["roads"]) if opts["roads"] else None
         places = default_index()
-        located = [locate_station(s, places, exits, pois, overrides) for s in prices]
+        located = [locate_station(s, places, exits, pois, overrides, roads) for s in prices]
 
         with opts["out"].open("w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)

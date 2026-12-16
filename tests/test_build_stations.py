@@ -10,6 +10,7 @@ from routing.geo.exits import ExitIndex
 from routing.geo.locate import locate_station
 from routing.geo.places import default_index
 from routing.geo.pois import PoiIndex
+from routing.geo.road_place import RoadIndex
 
 
 def sp(opis_id, name, address, city, state):
@@ -156,3 +157,93 @@ def test_command_end_to_end_is_deterministic(tmp_path):
     assert out1.read_bytes() == out2.read_bytes()
     rows = list(csv.DictReader(out1.open()))
     assert [r["method"] for r in rows] == ["exit", "town"]
+
+
+# -- road-based tiers -------------------------------------------------------------
+
+
+# Hearne, TX (town point from the offline index). US-79 runs N-S through it and
+# FM-485 E-W; they cross 1 mi east of the town point.
+HEARNE = default_index().city("Hearne", "TX")
+MI_LAT, MI_LON = 1 / 69.0, 1 / (69.0 * 0.86)
+
+
+def _at(n, e):
+    return (HEARNE.lat + n * MI_LAT, HEARNE.lon + e * MI_LON)
+
+
+def _roads():
+    return RoadIndex(
+        [
+            {"ref": "US 79", "name": "", "coords": [list(_at(-8, 1)), list(_at(8, 1))]},
+            {"ref": "FM 485", "name": "", "coords": [list(_at(0, -8)), list(_at(0, 8))]},
+        ]
+    )
+
+
+def _pois(*items):
+    return PoiIndex.from_overpass(
+        [{"type": "node", "lat": la, "lon": lo, "tags": {"name": nm}} for la, lo, nm in items]
+    )
+
+
+def test_forecourt_at_the_crossing_beats_a_same_name_match(exits):
+    at_crossing = _at(0.03, 1.03)
+    elsewhere = _at(3, -3)  # a second "Shell" in town makes the name ambiguous
+    pois = _pois((*at_crossing, "Shell"), (*elsewhere, "Shell"))
+    x = locate_station(
+        sp(7, "SHELL", "US-79 & FM-485", "Hearne", "TX"), default_index(), exits, pois, {}, _roads()
+    )
+    assert x.method == "crossing_poi" and (x.lat, x.lon) == pytest.approx(at_crossing)
+    assert x.uncertainty_mi == 0.5
+
+
+def test_unique_name_beats_a_bare_crossing_point(exits):
+    shop = _at(2, 2)  # the only "Molly's" in town, not at the crossing
+    pois = _pois((*shop, "Mollys Food"))
+    x = locate_station(
+        sp(8, "MOLLYS FOOD & FUEL", "US-79 & FM-485", "Hearne", "TX"),
+        default_index(),
+        exits,
+        pois,
+        {},
+        _roads(),
+    )
+    assert x.method == "poi_name"
+
+
+def test_bare_crossing_point_beats_the_town_centre(exits):
+    x = locate_station(
+        sp(9, "ACI TRUCK STOP", "US-79 & FM-485", "Hearne", "TX"),
+        default_index(),
+        exits,
+        _pois(),
+        {},
+        _roads(),
+    )
+    assert x.method == "crossing" and x.uncertainty_mi == 4.0
+    assert (x.lat, x.lon) == pytest.approx(_at(0, 1), abs=0.002)
+
+
+def test_nearest_point_of_a_road_is_not_used(exits):
+    # One road, no forecourt on it: measured as no better than the town point.
+    x = locate_station(
+        sp(10, "ACI TRUCK STOP", "US-79", "Hearne", "TX"),
+        default_index(),
+        exits,
+        _pois(),
+        {},
+        _roads(),
+    )
+    assert x.method == "town"
+
+
+def test_without_road_data_the_old_tiers_apply(exits):
+    x = locate_station(
+        sp(11, "ACI TRUCK STOP", "US-79 & FM-485", "Hearne", "TX"),
+        default_index(),
+        exits,
+        _pois(),
+        {},
+    )
+    assert x.method == "town"
