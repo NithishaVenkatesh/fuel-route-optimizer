@@ -224,6 +224,7 @@ def test_repeat_request_makes_no_external_call(client, make_planner):
         {"start": START},
         {"start": START, "finish": FINISH, "start_fuel": 1.5},
         {"start": START, "finish": FINISH, "start_fuel": 0.5, "start_fuel_gal": 10},
+        {"start": START, "finish": FINISH, "start_fuel_gal": 50.5},  # tank holds 50
         {"start": START, "finish": FINISH, "max_stops": -1},
         {"start": START, "finish": FINISH, "corridor_mi": 100},
         {"start": START, "finish": FINISH, "stop_penalty_usd": -1},
@@ -402,3 +403,9 @@ def test_invalid_detour_mode_is_400(client, make_planner):
     make_planner()
     r = get(client, start=START, finish=FINISH, detour_mode="teleport")
     assert r.status_code == 400
+
+
+def test_tank_size_follows_the_configured_vehicle(client, make_planner, settings):
+    make_planner()
+    settings.VEHICLE_RANGE_MI, settings.VEHICLE_MPG = 600, 10  # 60 gal tank
+    assert get(client, start=START, finish=FINISH, start_fuel_gal=55).status_code == 200

@@ -5,8 +5,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from routing.optimizer.dp import plan_with_detours
-from routing.optimizer.greedy import plan_on_route
 from routing.optimizer.types import Candidate, Infeasible
+from tests.reference_greedy import plan_on_route
 
 from .oracle import brute_force_cost
 

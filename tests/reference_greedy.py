@@ -11,8 +11,10 @@ Khuller, Malekian & Mestre, "To Fill or Not to Fill: The Gas Station Problem"
 Start fuel uses the paper's reduction: a free virtual station placed
 (capacity - start fuel) miles before the origin.
 
-Detours are ignored here (all stations are treated as on the route); dp.py handles
-them. This module is the fast path and the reference the DP is tested against.
+Detours are ignored here (all stations are treated as on the route). Production
+always runs routing/optimizer/dp.py, which handles detours; this independent
+implementation of the paper's greedy is kept as a test reference that the DP must
+agree with whenever every station is on the route.
 Complexity: O(n log n) (sparse-table range minimum); n is a few hundred.
 """
 
@@ -21,7 +23,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from .types import EPS, Candidate, Infeasible, Plan, Purchase, visit_order
+from routing.optimizer.types import EPS, Candidate, Infeasible, Plan, Purchase, visit_order
 
 
 class _RangeMin:

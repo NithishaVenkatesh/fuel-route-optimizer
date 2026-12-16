@@ -65,3 +65,9 @@ def test_the_suite_cannot_reach_the_network():
 
     with pytest.raises((NetworkBlocked, httpx.ConnectError)):
         httpx.get("https://api.heigit.org/", timeout=2)
+
+
+def test_no_database_is_configured(settings):
+    # With DATABASES = {} Django installs its "dummy" backend, which refuses queries.
+    assert settings.DATABASES["default"]["ENGINE"] == "django.db.backends.dummy"
+    assert "django.contrib.contenttypes" not in settings.INSTALLED_APPS

@@ -151,7 +151,7 @@ def plan_with_detours(
 
     start_key = (0, EMPTY, budget)
     if start_key not in best:
-        raise _gap(nodes, succ, U)
+        raise _gap(nodes, succ)
 
     purchases: list[Purchase] = []
     u, w, q = start_key
@@ -169,7 +169,7 @@ def plan_with_detours(
     return Plan(purchases=purchases, route_mi=route_mi, start_fuel_mi=start_fuel_mi)
 
 
-def _gap(nodes: list[_Node], succ: list[list[int]], capacity: float) -> Infeasible:
+def _gap(nodes: list[_Node], succ: list[list[int]]) -> Infeasible:
     reachable = {0}
     for i in range(len(nodes)):
         if i in reachable:

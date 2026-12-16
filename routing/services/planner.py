@@ -34,10 +34,6 @@ class Vehicle:
     range_mi: float = 500.0
     mpg: float = 10.0
 
-    @property
-    def tank_gal(self) -> float:
-        return self.range_mi / self.mpg
-
 
 @dataclass(frozen=True)
 class TripRequest:

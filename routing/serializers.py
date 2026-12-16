@@ -2,16 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.conf import settings
 from rest_framework import serializers
 
-TANK_GALLONS = 50.0
+
+def tank_gallons() -> float:
+    """The configured vehicle's tank: range / mpg (500 mi / 10 mpg = 50 gal)."""
+    return float(settings.VEHICLE_RANGE_MI) / float(settings.VEHICLE_MPG)
 
 
 class RouteQuery(serializers.Serializer[dict[str, Any]]):
     start = serializers.CharField(max_length=200, trim_whitespace=True)
     finish = serializers.CharField(max_length=200, trim_whitespace=True)
     start_fuel = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
-    start_fuel_gal = serializers.FloatField(required=False, min_value=0.0, max_value=TANK_GALLONS)
+    start_fuel_gal = serializers.FloatField(required=False, min_value=0.0)
     max_stops = serializers.IntegerField(required=False, min_value=0, max_value=30)
     stop_penalty_usd = serializers.FloatField(
         required=False, default=5.0, min_value=0.0, max_value=100.0
@@ -36,6 +40,11 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
                 "give start_fuel (fraction) or start_fuel_gal, not both"
             )
         if "start_fuel_gal" in attrs:
-            attrs["start_fuel"] = attrs.pop("start_fuel_gal") / TANK_GALLONS
+            tank = tank_gallons()
+            if attrs["start_fuel_gal"] > tank:
+                raise serializers.ValidationError(
+                    {"start_fuel_gal": f"the tank holds {tank:g} gallons"}
+                )
+            attrs["start_fuel"] = attrs.pop("start_fuel_gal") / tank
         attrs.setdefault("start_fuel", 1.0)
         return attrs

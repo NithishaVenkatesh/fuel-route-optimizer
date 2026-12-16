@@ -17,7 +17,6 @@ ALLOWED_HOSTS = [
 ]
 
 INSTALLED_APPS = [
-    "django.contrib.contenttypes",
     "django.contrib.staticfiles",
     "rest_framework",
     "drf_spectacular",
@@ -43,7 +42,9 @@ TEMPLATES = [
     }
 ]
 
-DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+# Nothing is stored: station data is a file loaded at startup, and caching goes to
+# Redis or memory. No database, so nothing to migrate or back up.
+DATABASES: dict[str, dict[str, str]] = {}
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
