@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from routing.geo.roads import clean_address
+
 from .corridor import haversine_mi
 
 _ROAD = re.compile(r"\s*(I|US|SR|HWY|CR|[A-Z]{2})\s*(\d+)")
@@ -38,7 +40,7 @@ def road_number(text: str) -> str | None:
 def address_roads(address: str) -> list[str]:
     """Road numbers named in an address, in order: 'I-81, EXIT 273 & SR-703/SR-292'."""
     out: list[str] = []
-    for part in re.split(r"[&,/]", address.upper()):
+    for part in re.split(r"[&,/]", clean_address(address)):
         # "I-94 EXIT 16" names the road and the exit in one part: drop the exit or
         # mile-marker token, keep the road.
         part = _STRIP.sub(" ", part).replace("=", "-")
@@ -93,7 +95,7 @@ class ExitIndex:
         self, state: str, address: str, hint: tuple[float, float] | None = None
     ) -> ExitHit | None:
         """hint: the station's city point, used to pick among far-apart candidates."""
-        a = address.upper()
+        a = clean_address(address)
         roads = address_roads(a)
         if m := _EXIT.search(a):
             for road in roads:

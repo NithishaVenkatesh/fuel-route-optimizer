@@ -71,6 +71,24 @@ def test_address_roads(address, roads):
     assert address_roads(address) == roads
 
 
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("I-80 EX 360", "I-80 EXIT 360"),
+        ("I-35 EXT 138C", "I-35 EXIT 138C"),
+        ("I-77Exit 2", "I-77 EXIT 2"),
+        ("US-30 EXIT-202", "US-30 EXIT 202"),
+        ("1-40 EXIT 77", "I-40 EXIT 77"),
+        ("I-44 (EASTBOUND)", "I-44 EASTBOUND"),
+        ("CR 1-40", "CR 1-40"),  # a road numbered 1-40 is left alone after a prefix
+    ],
+)
+def test_clean_address(raw, clean):
+    from routing.geo.roads import clean_address
+
+    assert clean_address(raw) == clean
+
+
 def test_exit_without_comma_is_located(idx):
     assert idx.locate("OK", "I-44 EXIT 283") is not None
 
