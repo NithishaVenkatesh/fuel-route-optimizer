@@ -77,6 +77,19 @@ class RouteService:
     daily_matrix_budget: int = 450
     wait_for_peer_s: float = 15.0
 
+    def __post_init__(self) -> None:
+        # A retried request is a second request as far as the provider's quota goes.
+        if isinstance(self.client, OrsClient) and self.client.on_retry is None:
+            self.client.on_retry = self._spend_kind
+
+    def _spend_kind(self, kind: str) -> None:
+        limits = {
+            "directions": self.daily_directions_budget,
+            "geocode": self.daily_geocode_budget,
+            "matrix": self.daily_matrix_budget,
+        }
+        self._spend(kind, limits[kind])
+
     # -- endpoints --------------------------------------------------------
     def resolve_pair(self, start: str, finish: str, log: CallLog) -> tuple[Point, Point]:
         parsed = [parse_endpoint(start), parse_endpoint(finish)]

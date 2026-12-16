@@ -217,3 +217,33 @@ def test_malformed_matrix_is_unavailable_not_a_crash(mclient, payload):
 def test_matrix_without_a_url_is_unavailable(client):
     with pytest.raises(Unavailable):
         client.matrix([(41.0, -87.0)], [0], [0])
+
+
+@respx.mock
+def test_a_retried_call_is_charged_to_the_daily_budget_twice():
+    import time as _time
+
+    import numpy as np
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from routing.services.routes import BudgetExhausted, CallLog, RouteService
+    from routing.services.snap import SnapIndex
+
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    respx.post(DIRECTIONS).mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=body)] * 2
+    )
+    c = OrsClient(KEY, DIRECTIONS, GEOCODE, timeout_s=1.0, retry_base_s=0.0)
+    cache = LocMemCache(f"b{_time.monotonic_ns()}", {})
+    svc = RouteService(
+        client=c, cache=cache, snap=SnapIndex(np.empty(0), np.empty(0)), daily_directions_budget=3
+    )
+    svc._call_directions([(41.8781, -87.6298), (39.7684, -86.1581)], CallLog())
+    from datetime import UTC, datetime
+
+    day = datetime.now(UTC).strftime("%Y%m%d")
+    assert cache.get(f"fro:budget:directions:{day}") == 2  # first try + retry
+    # The third provider request fits the budget of 3; its retry would be the fourth.
+    with pytest.raises(BudgetExhausted):
+        svc._call_directions([(41.8781, -87.6298), (39.7684, -86.1581)], CallLog())
+    c.close()

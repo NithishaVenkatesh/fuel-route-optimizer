@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -75,6 +76,9 @@ class OrsClient:
     transport: httpx.BaseTransport | None = None
     retry_base_s: float = 0.4
     rate_remaining: dict[str, int] = field(default_factory=dict)
+    # Called with the kind ("directions", "matrix", "geocode") before a retry, so the
+    # caller's daily budget counts every request the provider sees, not just the first.
+    on_retry: Callable[[str], None] | None = None
 
     def __post_init__(self) -> None:
         self._http = httpx.Client(
@@ -166,6 +170,7 @@ class OrsClient:
                 resp = self._http.request(method, url, **kw)
             except httpx.TimeoutException as exc:
                 if attempt == 1:
+                    self._before_retry(kind)
                     self._sleep(attempt)
                     continue
                 raise Unavailable(f"{kind} timed out") from exc
@@ -183,10 +188,15 @@ class OrsClient:
                     raise Unavailable(f"{kind} returned invalid JSON") from exc
                 return payload
             if resp.status_code in (429, 500, 502, 503, 504) and attempt == 1:
+                self._before_retry(kind)
                 self._sleep(attempt, resp.headers.get("retry-after"))
                 continue
             self._raise_for(resp, kind)
         raise Unavailable(f"{kind} failed")  # pragma: no cover - loop always returns/raises
+
+    def _before_retry(self, kind: str) -> None:
+        if self.on_retry is not None:
+            self.on_retry(kind)
 
     def _sleep(self, attempt: int, retry_after: str | None = None) -> None:
         delay = self.retry_base_s * attempt * (1 + random.random())
