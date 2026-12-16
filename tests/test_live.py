@@ -51,19 +51,25 @@ def replay(body: dict[str, Any], start_fuel_mi: float) -> None:
     """Drive the returned plan through a tank and check it never runs dry or overflows.
 
     Independent of the optimiser: it uses only what the response says (stop miles,
-    detours, gallons). A detour is driven out before buying and back after.
+    detours, gallons, ferry crossings). A detour is driven out before buying and back
+    after; ferry miles burn nothing.
     """
     mpg, tank = settings.VEHICLE_MPG, settings.VEHICLE_RANGE_MI
+    ferries = body["ferries"]
+
+    def driven(a: float, b: float) -> float:
+        return b - a - sum(max(0.0, min(b, t) - max(a, f)) for f, t in ferries)
+
     fuel, at = start_fuel_mi, 0.0
     for s in sorted(body["fuel_stops"], key=lambda s: s["mile_marker"]):
         leg = s["detour_mi"] / 2
-        fuel -= s["mile_marker"] - at + leg
+        fuel -= driven(at, s["mile_marker"]) + leg
         assert fuel >= -EPS_MI, f"runs dry before {s['name']} at mile {s['mile_marker']}"
         fuel += float(s["gallons"]) * mpg
         assert fuel <= tank + EPS_MI, f"overfills the tank at {s['name']}"
         fuel -= leg
         at = s["mile_marker"]
-    fuel -= body["distance_mi"] - at
+    fuel -= driven(at, body["distance_mi"])
     assert fuel >= -EPS_MI, "runs dry before the finish"
 
     stops, f = body["fuel_stops"], body["fuel"]
@@ -166,3 +172,39 @@ def test_both_geometries_describe_the_same_route_and_the_map_renders():
         "/api/v1/route", {"start": "Chicago, IL", "finish": "Indianapolis, IN", "format": "html"}
     )
     assert html.status_code == 200 and b"decodePolyline" in html.content
+
+
+def test_a_route_through_canada_is_flagged_and_can_be_avoided():
+    status, b = route(start="Detroit, MI", finish="Buffalo, NY")
+    assert status == 200 and b["distance_mi"] < 300  # through Ontario
+    assert any("passes through Canada" in w for w in b["meta"]["warnings"])
+
+    status, us = route(start="Detroit, MI", finish="Buffalo, NY", stay_in_us="true")
+    assert status == 200 and us["distance_mi"] > 330  # around Lake Erie
+    assert not any("passes through Canada" in w for w in us["meta"]["warnings"])
+    assert {s["country"] for s in us["fuel_stops"]} <= {"US"}
+    replay(us, settings.VEHICLE_RANGE_MI)
+
+
+def test_alaska_without_canada_goes_by_the_marine_highway():
+    # Bellingham to Whittier by ferry: about 1,660 of the ~2,050 route miles.
+    status, b = route(start="Seattle, WA", finish="Anchorage, AK", stay_in_us="true")
+    assert status == 200 and b["ferry_mi"] > 1500
+    assert any("by ferry" in w for w in b["meta"]["warnings"])
+    replay(b, settings.VEHICLE_RANGE_MI)
+
+    status, e = route(
+        start="Seattle, WA", finish="Anchorage, AK", stay_in_us="true", avoid_ferries="true"
+    )
+    assert status == 422 and e["error"]["code"] == "no_drivable_route"
+    assert e["error"]["message"] == (
+        "no road between these points stays inside the United States and avoids ferries"
+    )
+
+
+def test_a_ferry_is_part_of_the_route_unless_avoided():
+    status, b = route(start="38.9351,-74.9060", finish="38.7746,-75.1393")  # Cape May -> Lewes
+    assert status == 200 and b["distance_mi"] < 40 and b["ferry_mi"] > 10
+    replay(b, settings.VEHICLE_RANGE_MI)
+    status, road = route(start="38.9351,-74.9060", finish="38.7746,-75.1393", avoid_ferries="true")
+    assert status == 200 and road["ferry_mi"] == 0 and road["distance_mi"] > 150
