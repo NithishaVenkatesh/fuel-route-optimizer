@@ -1,9 +1,9 @@
 opis_id,lat,lon,uncertainty_mi,note
-65518,40.558384,-80.230712,5,Crescent Township PA (Pelias); sheet city 'Crescent'
-66243,45.115080,-67.477540,5,Baileyville ME via ZIP 04694 centroid; Pelias returned Winthrop Center (wrong)
+65518,40.563668,-80.227709,0.2,"152 McGovern Blvd, Crescent PA (Kwik Fill store locator #239, via AllThePlaces)"
+66243,45.123400,-67.348400,0.2,"32 Houlton Rd, Baileyville ME (Circle K store locator #4707000, via AllThePlaces); the earlier ZIP centroid was 6 mi off"
 66598,36.994439,-95.621932,3,South Coffeyville OK (Pelias); sheet city 'S Coffeyville'
-70563,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
-70916,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
-71242,35.871038,-114.614500,3,Willow Beach AZ on US-93 (Pelias)
+70563,35.700132,-114.477186,0.1,"12683 White Hills Rd at US-93, White Hills AZ (Pilot locator #1234 and the OSM Pilot forecourt agree); the earlier Willow Beach point was 14 mi off"
+70916,35.705000,-114.478000,1.7,one of the White Hills AZ forecourts on US-93 (all within 1.7 mi); which one is not known
+71242,35.722477,-114.486057,0.1,"OSM forecourt 'Get Gas Last Stop' on US-93, White Hills AZ"
 71074,42.097440,-88.248080,3,SR-72 & SR-25 is in East Dundee IL (Census); sheet city 'Dundee'
 72259,42.097440,-88.248080,3,SR-72 & SR-25 is in East Dundee IL (Census); sheet city 'Dundee'
