@@ -99,7 +99,7 @@ def locate_station(
         if p := pois.by_store_number(*hint, s.name):
             return Located(s, *p, "poi_store")
         on_road = None
-        if roads is not None and (groups := parse_address(s.address)):
+        if roads is not None and (groups := parse_address(s.address, s.state)):
             on_road = place(groups, hint, s.name, roads, pois)
         if on_road and on_road.method in ("crossing_poi", "road_poi"):
             return Located(s, on_road.lat, on_road.lon, on_road.method)

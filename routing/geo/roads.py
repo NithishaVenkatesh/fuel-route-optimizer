@@ -87,7 +87,8 @@ _ROUTE = re.compile(
 _BARE_NUMBER = re.compile(r"^\s*(\d+)[A-Z]?\s*$")
 
 
-def parse_address(address: str) -> list[RoadGroup]:
+def parse_address(address: str, state: str | None = None) -> list[RoadGroup]:
+    """state: the station's state; "CO-12" is a state route only in Colorado."""
     groups: list[RoadGroup] = []
     for crossing in re.split(r"[&,]|\bAND\b|\bAT\b", clean_address(address)):
         crossing = _DROP.sub(" ", crossing).strip()
@@ -103,7 +104,7 @@ def parse_address(address: str) -> list[RoadGroup]:
         street = None
         kind = None
         for alias in crossing.split("/"):
-            ref = _parse_ref(alias, kind)
+            ref = _parse_ref(alias, kind, state)
             if ref is not None:
                 refs.append(ref)
                 kind = ref.kind  # "SR-65/23": 23 is also an SR
@@ -116,14 +117,17 @@ def parse_address(address: str) -> list[RoadGroup]:
     return groups
 
 
-def _parse_ref(text: str, inherit: str | None) -> RoadRef | None:
+def _parse_ref(text: str, inherit: str | None, state: str | None = None) -> RoadRef | None:
     text = text.strip().replace("=", "-")
     if inherit and (m := _BARE_NUMBER.match(text)):
         return RoadRef(inherit, _number(m.group(1)))
     m = _ROUTE.match(text)
     if not m:
         return None
-    kind = _ADDR_PREFIX.get(m.group("prefix").replace(" ", ""))
+    prefix = m.group("prefix").replace(" ", "")
+    kind = _ADDR_PREFIX.get(prefix)
+    if prefix == "CO":  # Colorado's state code, and "county" everywhere else
+        kind = "SR" if (state or "").upper() == "CO" else "CR"
     num = m.group("num")
     if kind is None:
         return None

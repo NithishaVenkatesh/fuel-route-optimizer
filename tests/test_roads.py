@@ -91,3 +91,10 @@ def test_lookup_keys():
 )
 def test_street_names_normalise_to_the_same_form(a, b):
     assert normalise_street(a) == normalise_street(b)
+
+
+def test_co_prefix_depends_on_the_state():
+    assert parse_address("CO-12", "CO") == [RoadGroup(refs=(RoadRef("SR", "12"),))]
+    assert parse_address("CO-12", "WI") == [RoadGroup(refs=(RoadRef("CR", "12"),))]
+    assert parse_address("CO-HH", "WI") == [RoadGroup(refs=(RoadRef("CR", "HH"),))]
+    assert parse_address("CO-12") == [RoadGroup(refs=(RoadRef("CR", "12"),))]
