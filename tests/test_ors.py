@@ -179,3 +179,41 @@ def test_geojson_shaped_response_is_reported_not_crashing(client):
     )
     with pytest.raises(Unavailable):
         client.route([(41.8, -87.6), (39.7, -86.1)])
+
+
+MATRIX = "https://ors.test/v2/matrix/driving-car"
+
+
+@pytest.fixture
+def mclient():
+    c = OrsClient(KEY, DIRECTIONS, GEOCODE, timeout_s=1.0, retry_base_s=0.0, matrix_url=MATRIX)
+    yield c
+    c.close()
+
+
+@respx.mock
+def test_matrix_sends_lon_lat_and_miles_and_keeps_unroutable_cells(mclient):
+    call = respx.post(MATRIX).mock(
+        return_value=httpx.Response(200, json={"distances": [[1.5, None], [2.0, 3.25]]})
+    )
+    out = mclient.matrix([(41.0, -87.0), (40.0, -86.0), (39.0, -85.0)], [0, 1], [1, 2])
+    assert out == [[1.5, None], [2.0, 3.25]]
+    body = json.loads(call.calls.last.request.content)
+    assert body["locations"][0] == [-87.0, 41.0]
+    assert (body["sources"], body["destinations"], body["units"]) == ([0, 1], [1, 2], "mi")
+    assert call.calls.last.request.headers["Authorization"] == KEY
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "payload", [{}, {"distances": [[1.0]]}, {"distances": [[1.0, 2.0], [3.0]]}, {"distances": "x"}]
+)
+def test_malformed_matrix_is_unavailable_not_a_crash(mclient, payload):
+    respx.post(MATRIX).mock(return_value=httpx.Response(200, json=payload))
+    with pytest.raises(Unavailable):
+        mclient.matrix([(41.0, -87.0), (40.0, -86.0), (39.0, -85.0)], [0, 1], [1, 2])
+
+
+def test_matrix_without_a_url_is_unavailable(client):
+    with pytest.raises(Unavailable):
+        client.matrix([(41.0, -87.0)], [0], [0])

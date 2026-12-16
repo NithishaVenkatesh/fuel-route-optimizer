@@ -52,10 +52,45 @@ def store(tmp_path):
     return StationStore.from_csv(path)
 
 
+def _hav(p, q):
+    from routing.geo.corridor import haversine_mi
+
+    return float(haversine_mi(np.array(p[0]), np.array(p[1]), np.array(q[0]), np.array(q[1])))
+
+
 class StraightRoad:
-    def __init__(self, fail=None):
+    """A straight road along lon -90; stations sit just east of it.
+
+    matrix(): road distance is the straight line, plus an access cost (each way)
+    at any station: ACCESS_MI by default, or access[station latitude] to make one
+    station's real detour long.
+    """
+
+    ACCESS_MI = 0.15
+
+    def __init__(self, fail=None, access=None, matrix_fail=None):
         self.fail = fail
         self.calls = 0
+        self.matrix_calls: list[int] = []
+        self.access = access or {}
+        self.matrix_fail = matrix_fail
+
+    def _access(self, p):
+        if abs(p[1] - LON) < 1e-6:  # on the road itself
+            return 0.0
+        return self.access.get(round(p[0], 3), self.ACCESS_MI)
+
+    def matrix(self, pts, sources, destinations):
+        self.matrix_calls.append(len(sources) // 2)
+        if self.matrix_fail:
+            raise self.matrix_fail
+        return [
+            [
+                _hav(pts[i], pts[j]) + self._access(pts[i]) + self._access(pts[j])
+                for j in destinations
+            ]
+            for i in sources
+        ]
 
     def route(self, pts):
         self.calls += 1
@@ -72,8 +107,8 @@ class StraightRoad:
 
 @pytest.fixture
 def make_planner(store, monkeypatch):
-    def build(fail=None):
-        ors = StraightRoad(fail)
+    def build(fail=None, **kw):
+        ors = StraightRoad(fail, **kw)
         cache = LocMemCache("api-tests", {})
         cache.clear()
         p = Planner(
@@ -114,7 +149,11 @@ def test_happy_path_contract(client, make_planner):
     assert fuel["starting_fuel_value"] == "2.68"
     lat, _lon = polyline.decode(body["route"]["polyline"])
     assert lat[0] == pytest.approx(LAT0) and lat[-1] == pytest.approx(LAT1)
-    assert body["meta"]["external_calls"] == 1
+    meta = body["meta"]
+    # One route, one matrix call to measure the chosen stops' detours.
+    assert (meta["directions_calls"], meta["matrix_calls"], meta["external_calls"]) == (1, 1, 2)
+    assert meta["detour_mode"] == "road"
+    assert {s["detour_source"] for s in stops} == {"road"}
     assert set(body["meta"]["timings_ms"]) >= {"route", "match", "optimise", "total"}
 
 
@@ -174,7 +213,8 @@ def test_repeat_request_makes_no_external_call(client, make_planner):
     get(client, start=START, finish=FINISH)
     again = get(client, start=START, finish=FINISH).json()
     assert again["meta"]["external_calls"] == 0
-    assert ors.calls == 1
+    assert set(again["meta"]["cache_hits"]) >= {"route", "detours"}
+    assert ors.calls == 1 and len(ors.matrix_calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -278,3 +318,87 @@ def test_stop_penalty_is_a_parameter_and_zero_is_the_pure_optimum(client, make_p
     practical = get(client, start=START, finish=FINISH, start_fuel=0, stop_penalty_usd=50).json()
     assert len(practical["fuel_stops"]) <= len(pure["fuel_stops"])
     assert Decimal(practical["fuel"]["purchased_cost"]) >= Decimal(pure["fuel"]["purchased_cost"])
+
+
+# -- detour modes -------------------------------------------------------------
+
+
+def test_estimate_mode_makes_no_matrix_call(client, make_planner):
+    ors = make_planner()
+    body = get(client, start=START, finish=FINISH, start_fuel=0, detour_mode="estimate").json()
+    assert body["meta"]["matrix_calls"] == 0 and ors.matrix_calls == []
+    assert body["meta"]["external_calls"] == 1
+    for s in body["fuel_stops"]:
+        assert s["detour_source"] == "estimate"
+        # offroute_mi is rounded to 0.01 in the response; the curve is ~5.6x steep there.
+        assert s["detour_mi"] == pytest.approx(
+            float(estimate_detour_mi(s["offroute_mi"])), abs=0.04
+        )
+
+
+def test_road_mode_uses_the_measured_detour(client, make_planner):
+    make_planner()
+    stops = get(client, start=START, finish=FINISH, start_fuel=0).json()["fuel_stops"]
+    assert {s["detour_source"] for s in stops} == {"road"}
+    for s in stops[1:]:
+        # Fake road: straight line plus 0.15 mi access each way, so ~0.3 mi in total
+        # (the A->S->B triangle adds a hair for a station 0.05 mi off the road).
+        assert s["detour_mi"] == pytest.approx(2 * StraightRoad.ACCESS_MI, abs=0.02)
+    # At the very start of the route there is no "before": A is the origin itself,
+    # so the detour also includes the station's offset along the road.
+    assert stops[0]["mile_marker"] == 0
+    assert stops[0]["detour_mi"] == pytest.approx(0.36, abs=0.02)
+
+
+def test_a_long_real_detour_moves_the_stop(client, make_planner):
+    # CHEAP JOE'S looks 0.05 mi off the road, but its only access is 200 mi each way.
+    # The estimate picks it; the measured detour must make the plan drop it.
+    make_planner()
+    est = get(client, start=START, finish=FINISH, start_fuel=0, detour_mode="estimate").json()
+    assert "CHEAP JOE'S" in [s["name"] for s in est["fuel_stops"]]
+    ors = make_planner(access={36.5: 200.0})
+    road = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    assert "CHEAP JOE'S" not in [s["name"] for s in road["fuel_stops"]]
+    assert {s["detour_source"] for s in road["fuel_stops"]} == {"road"}
+    assert road["meta"]["external_calls"] == 1 + len(ors.matrix_calls) <= 3
+
+
+def test_second_round_measures_replacements_the_first_round_missed(
+    client, make_planner, monkeypatch
+):
+    # Both cheap stations turn out to be 200 mi off-road. With rivals switched off,
+    # round 1 measures only the three chosen stops; their replacements (MIDWAY,
+    # NORTH STAR) are unmeasured, so round 2 must measure them before answering.
+    from routing.services import planner as planner_mod
+
+    monkeypatch.setattr(planner_mod, "RIVAL_PRICE_SLACK", -100.0)
+    ors = make_planner(access={36.5: 200.0, 40.5: 200.0})
+    body = get(client, start=START, finish=FINISH, start_fuel=0).json()
+    names = [s["name"] for s in body["fuel_stops"]]
+    assert "CHEAP JOE'S" not in names and "<script>alert(1)</script>" not in names
+    assert {s["detour_source"] for s in body["fuel_stops"]} == {"road"}
+    assert len(ors.matrix_calls) == 2
+
+
+def test_a_long_real_detour_can_still_be_worth_it(client, make_planner):
+    # 30 mi each way (60 mi, ~6 gal) still pays for itself: ~45 gal at $3.00 instead
+    # of $3.80-$4.00 saves ~$36. The optimiser should keep it, with the real detour.
+    make_planner(access={36.5: 30.0})
+    stops = get(client, start=START, finish=FINISH, start_fuel=0).json()["fuel_stops"]
+    joe = next(s for s in stops if s["name"] == "CHEAP JOE'S")
+    assert joe["detour_mi"] == pytest.approx(60.0, abs=0.1)
+
+
+def test_road_mode_falls_back_to_the_estimate_when_the_matrix_is_down(client, make_planner):
+    make_planner(matrix_fail=Unavailable("matrix timed out"))
+    r = get(client, start=START, finish=FINISH, start_fuel=0)
+    assert r.status_code == 200
+    body = r.json()
+    assert {s["detour_source"] for s in body["fuel_stops"]} == {"estimate"}
+    assert any("road detours unavailable" in w for w in body["meta"]["warnings"])
+
+
+def test_invalid_detour_mode_is_400(client, make_planner):
+    make_planner()
+    r = get(client, start=START, finish=FINISH, detour_mode="teleport")
+    assert r.status_code == 400

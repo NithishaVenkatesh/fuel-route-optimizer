@@ -27,6 +27,7 @@ def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
                 "mile_marker": round(s.position_mi, 1),
                 "offroute_mi": round(s.offroute_mi, 2),
                 "detour_mi": round(s.detour_mi, 2),
+                "detour_source": s.detour_source,
                 "price_per_gallon": round(float(store.price[i]), 3),
                 "price_range": [
                     round(float(store.price_min[i]), 3),
@@ -68,9 +69,11 @@ def trip_to_json(trip: Trip, store: StationStore) -> dict[str, Any]:
             "external_calls": trip.calls.external_calls,
             "geocode_calls": trip.calls.geocode_calls,
             "directions_calls": trip.calls.directions_calls,
+            "matrix_calls": trip.calls.matrix_calls,
             "cache_hits": trip.calls.cache_hits,
+            "detour_mode": trip.detour_mode,
             "candidates_considered": trip.candidates_considered,
             "timings_ms": trip.timings_ms,
-            "warnings": r.warnings,
+            "warnings": [*r.warnings, *trip.warnings],
         },
     }

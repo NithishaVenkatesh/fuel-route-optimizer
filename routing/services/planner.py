@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal
 
 from routing.data.stations import StationStore
 from routing.geo.corridor import Matches, match_stations
@@ -12,9 +13,18 @@ from routing.geo.detour import estimate_detour_mi
 from routing.geo.endpoints import Point
 from routing.optimizer.dp import plan_with_detours
 from routing.optimizer.types import Candidate, Infeasible, Plan, TooFewStops
-from routing.upstream.ors import Route
+from routing.upstream.ors import Route, Unavailable
 
-from .routes import CallLog, RouteService
+from .routes import MATRIX_STATIONS, CallLog, DetourQuery, RouteService
+
+DetourMode = Literal["road", "estimate"]
+# Road mode: at most this many matrix calls per request (1 is typical, 2 when
+# real detours change which stations win).
+MATRIX_ROUNDS = 2
+# A station can replace a chosen stop if it is this close along the route and
+# not much pricier (a shorter detour can make up a few cents).
+RIVAL_WINDOW_MI = 100.0
+RIVAL_PRICE_SLACK = 0.10
 
 CENTS = Decimal("0.01")
 
@@ -39,6 +49,9 @@ class TripRequest:
     # A stop has to save more than this to be worth pulling off the highway. With
     # falling prices the pure optimum makes many tiny top-ups; 0 gives that optimum.
     stop_penalty_usd: float = 5.0
+    # "road": measure the chosen stops' detours on the road network (one extra
+    # provider call, two at most). "estimate": the calibrated curve, no extra call.
+    detour_mode: DetourMode = "road"
 
 
 @dataclass(frozen=True)
@@ -47,6 +60,7 @@ class Stop:
     position_mi: float
     offroute_mi: float  # straight line from the route
     detour_mi: float  # extra miles driven for this stop, out and back
+    detour_source: str  # "road" (measured) or "estimate"
     gallons: Decimal
     cost: Decimal
 
@@ -67,6 +81,8 @@ class Trip:
     arrival_fuel_gallons: Decimal
     candidates_considered: int
     calls: CallLog
+    detour_mode: DetourMode = "road"
+    warnings: list[str] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
@@ -113,18 +129,82 @@ class Planner:
         timings["match"] = _ms(t2)
 
         t3 = time.perf_counter()
-        # "Empty" means on reserve: enough to reach a pump at the edge of the corridor.
-        # Without it no off-road station at the origin is reachable from a dry tank.
-        reserve_mi = min(float(estimate_detour_mi(req.corridor_mi)), self.vehicle.range_mi)
-        start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
-        penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
-        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
+        plan, start_fuel_mi = self._solve(cands, route, req)
         timings["optimise"] = _ms(t3)
 
-        trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi)
+        measured: dict[int, float | None] = {}
+        warnings: list[str] = []
+        if req.detour_mode == "road":
+            t4 = time.perf_counter()
+            cands, plan, start_fuel_mi = self._measure_detours(
+                cands, plan, start_fuel_mi, route, m, req, log, measured, warnings
+            )
+            timings["detours"] = _ms(t4)
+
+        trip = self._account(a, b, route, plan, m, len(cands), log, start_fuel_mi, measured)
+        trip.detour_mode = req.detour_mode
+        trip.warnings = warnings
         timings["total"] = _ms(t0)
         trip.timings_ms = timings
         return trip
+
+    def _solve(self, cands: list[Candidate], route: Route, req: TripRequest) -> tuple[Plan, float]:
+        # "Empty" means on reserve: enough to reach a pump at the edge of the corridor,
+        # or the nearest pump at the origin if its (measured) detour is longer.
+        # Without it no off-road station at the origin is reachable from a dry tank.
+        doorstep = [c.position_mi + c.detour_mi for c in cands if c.position_mi <= req.corridor_mi]
+        reserve_mi = float(estimate_detour_mi(req.corridor_mi))
+        if doorstep:
+            reserve_mi = max(reserve_mi, min(doorstep))
+        reserve_mi = min(reserve_mi, self.vehicle.range_mi)
+        start_fuel_mi = max(req.start_fuel_fraction * self.vehicle.range_mi, reserve_mi)
+        penalty = req.stop_penalty_usd * self.vehicle.mpg  # dollars -> price x miles
+        plan = self._optimise(cands, route.distance_mi, start_fuel_mi, req.max_stops, penalty)
+        return plan, start_fuel_mi
+
+    def _measure_detours(
+        self,
+        cands: list[Candidate],
+        plan: Plan,
+        start_fuel_mi: float,
+        route: Route,
+        m: Matches,
+        req: TripRequest,
+        log: CallLog,
+        measured: dict[int, float | None],
+        warnings: list[str],
+    ) -> tuple[list[Candidate], Plan, float]:
+        """Replace estimated detours with measured ones where they can matter.
+
+        Round 1 measures the chosen stops and their closest rivals in one call, then
+        re-plans. Round 2 runs only if the new plan picked a station that has not
+        been measured. Stations never measured keep the calibrated estimate.
+        """
+        for _ in range(MATRIX_ROUNDS):
+            ask = _to_measure(cands, plan, measured)
+            if not ask:
+                break
+            queries = [
+                DetourQuery(
+                    position_mi=cands[k].position_mi,
+                    offroute_mi=float(m.offroute_mi[k]),
+                    lat=float(self.stations.lat[m.station[k]]),
+                    lon=float(self.stations.lon[m.station[k]]),
+                )
+                for k in ask
+            ]
+            try:
+                real = self.routes.road_detours(route, queries, log)
+            except Unavailable as exc:
+                warnings.append(f"road detours unavailable ({exc}); used the calibrated estimate")
+                break
+            measured.update(zip(ask, real, strict=True))
+            cands = [
+                replace(c, detour_mi=v / 2) if (v := measured.get(c.key)) is not None else c
+                for c in cands
+            ]
+            plan, start_fuel_mi = self._solve(cands, route, req)
+        return cands, plan, start_fuel_mi
 
     def _optimise(
         self,
@@ -163,6 +243,7 @@ class Planner:
         n_cands: int,
         log: CallLog,
         start_fuel_mi: float,
+        measured: dict[int, float | None],
     ) -> Trip:
         v = self.vehicle
         stops = []
@@ -174,6 +255,7 @@ class Planner:
                     position_mi=c.position_mi,
                     offroute_mi=float(m.offroute_mi[c.key]),
                     detour_mi=2 * c.detour_mi,
+                    detour_source="road" if measured.get(c.key) is not None else "estimate",
                     gallons=gallons(p.gallons(v.mpg)),
                     cost=money(p.cost(v.mpg)),
                 )
@@ -202,6 +284,44 @@ class Planner:
             candidates_considered=n_cands,
             calls=log,
         )
+
+
+def _to_measure(cands: list[Candidate], plan: Plan, measured: dict[int, float | None]) -> list[int]:
+    """Which candidates to measure next: unmeasured chosen stops, then rivals.
+
+    Returns [] once every chosen stop has been measured. Rivals are taken
+    round-robin across the chosen stops, cheapest first, so each stop gets a
+    fair share of the call.
+    """
+    stops = [p.candidate for p in plan.purchases]
+    if all(s.key in measured for s in stops):
+        return []
+    ask = [s.key for s in stops if s.key not in measured][:MATRIX_STATIONS]
+    taken = set(ask)
+    queues = []
+    for s in stops:
+        rivals = sorted(
+            (
+                c
+                for c in cands
+                if c.key not in measured
+                and abs(c.position_mi - s.position_mi) <= RIVAL_WINDOW_MI
+                and c.price <= s.price + RIVAL_PRICE_SLACK
+            ),
+            key=lambda c: (c.price, c.detour_mi),
+        )
+        queues.append(iter(rivals))
+    while len(ask) < MATRIX_STATIONS and queues:
+        for q in list(queues):
+            c = next((c for c in q if c.key not in taken), None)
+            if c is None:
+                queues.remove(q)
+                continue
+            ask.append(c.key)
+            taken.add(c.key)
+            if len(ask) == MATRIX_STATIONS:
+                break
+    return ask
 
 
 def _ms(since: float) -> float:

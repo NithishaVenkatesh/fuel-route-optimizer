@@ -72,9 +72,13 @@ ORS_DIRECTIONS_URL = os.environ.get(
     "https://api.heigit.org/openrouteservice/v2/directions/driving-car/json",
 )
 ORS_GEOCODE_URL = os.environ.get("ORS_GEOCODE_URL", "https://api.heigit.org/pelias/v1/search")
+ORS_MATRIX_URL = os.environ.get(
+    "ORS_MATRIX_URL", "https://api.heigit.org/openrouteservice/v2/matrix/driving-car"
+)
 ORS_TIMEOUT_S = float(os.environ.get("ORS_TIMEOUT_S", "10"))
 ORS_DAILY_DIRECTIONS_BUDGET = int(os.environ.get("ORS_DAILY_DIRECTIONS_BUDGET", "1900"))
 ORS_DAILY_GEOCODE_BUDGET = int(os.environ.get("ORS_DAILY_GEOCODE_BUDGET", "2900"))
+ORS_DAILY_MATRIX_BUDGET = int(os.environ.get("ORS_DAILY_MATRIX_BUDGET", "450"))
 
 VEHICLE_RANGE_MI = float(os.environ.get("VEHICLE_RANGE_MI", "500"))
 VEHICLE_MPG = float(os.environ.get("VEHICLE_MPG", "10"))

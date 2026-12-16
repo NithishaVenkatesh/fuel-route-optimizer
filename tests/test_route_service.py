@@ -6,7 +6,13 @@ import pytest
 from django.core.cache.backends.locmem import LocMemCache
 
 from routing.geo.endpoints import LocationError, OutsideUSA, Point
-from routing.services.routes import BudgetExhausted, CallLog, RouteService
+from routing.services.routes import (
+    MATRIX_STATIONS,
+    BudgetExhausted,
+    CallLog,
+    DetourQuery,
+    RouteService,
+)
 from routing.services.snap import SnapIndex
 from routing.upstream.ors import GeocodeHit, PointNotRoutable, Route
 
@@ -179,3 +185,66 @@ def test_snap_skips_town_centre_stations_and_the_failing_point_itself():
     # A precise station within the provider's 350 m radius would fail the same way.
     near = SnapIndex(np.array([42.8667, 42.8501]), np.array([-106.3131, -106.3252]))
     assert near.nearest(42.86663, -106.31308) == (42.8501, -106.3252)
+
+
+# -- road detours ---------------------------------------------------------------
+
+
+class MatrixOrs(FakeOrs):
+    """Road along lon -90; road distance = |dlat| * 69 + 0.2 mi access at a station."""
+
+    def __init__(self, unroutable_station=None, **kw):
+        super().__init__(**kw)
+        self.matrix_calls = 0
+        self.unroutable_station = unroutable_station
+
+    def matrix(self, pts, sources, destinations):
+        self.matrix_calls += 1
+
+        def d(p, q):
+            if self.unroutable_station in (p, q):
+                return None
+            access = (p[1] != -90.0) * 0.2 + (q[1] != -90.0) * 0.2
+            return abs(p[0] - q[0]) * 69.0 + access
+
+        return [[d(pts[i], pts[j]) for j in destinations] for i in sources]
+
+
+def straight_route():
+    lat = np.linspace(40.0, 41.0, 50)
+    return Route(lat, np.full(50, -90.0), distance_mi=69.0, duration_s=3600.0)
+
+
+def test_road_detours_measure_and_cache(cache):
+    ors = MatrixOrs()
+    svc = service(ors, cache)
+    q = [DetourQuery(34.5, 0.05, 40.5, -89.999), DetourQuery(10.0, 0.05, 40.145, -89.999)]
+    log = CallLog()
+    out = svc.road_detours(straight_route(), q, log)
+    assert out == pytest.approx([0.4, 0.4], abs=0.01)  # 0.2 access each way
+    assert (log.matrix_calls, log.external_calls) == (1, 1)
+    again = CallLog()
+    assert svc.road_detours(straight_route(), q, again) == out
+    assert again.matrix_calls == 0 and "detours" in again.cache_hits
+    assert ors.matrix_calls == 1
+
+
+def test_unroutable_station_is_none_not_zero(cache):
+    station = (40.5, -89.999)
+    out = service(MatrixOrs(unroutable_station=station), cache).road_detours(
+        straight_route(), [DetourQuery(34.5, 0.05, *station)], CallLog()
+    )
+    assert out == [None]
+
+
+def test_road_detours_respect_the_daily_budget(cache):
+    svc = service(MatrixOrs(), cache, daily_matrix_budget=1)
+    svc.road_detours(straight_route(), [DetourQuery(34.5, 0.05, 40.5, -89.999)], CallLog())
+    with pytest.raises(BudgetExhausted):
+        svc.road_detours(straight_route(), [DetourQuery(20.0, 0.05, 40.29, -89.999)], CallLog())
+
+
+def test_too_many_stations_for_one_call_is_refused(cache):
+    q = [DetourQuery(1.0 + i, 0.05, 40.0 + i / 100, -89.999) for i in range(MATRIX_STATIONS + 1)]
+    with pytest.raises(ValueError):
+        service(MatrixOrs(), cache).road_detours(straight_route(), q, CallLog())

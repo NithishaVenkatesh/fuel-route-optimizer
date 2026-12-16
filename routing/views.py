@@ -80,6 +80,7 @@ class RouteView(APIView):
                     max_stops=v.get("max_stops"),
                     corridor_mi=v["corridor_mi"],
                     stop_penalty_usd=v["stop_penalty_usd"],
+                    detour_mode=v["detour_mode"],
                 )
             )
         except LocationError as e:

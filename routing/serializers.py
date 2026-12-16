@@ -19,6 +19,15 @@ class RouteQuery(serializers.Serializer[dict[str, Any]]):
     corridor_mi = serializers.FloatField(
         required=False, default=3.0, min_value=0.25, max_value=15.0
     )
+    detour_mode = serializers.ChoiceField(
+        choices=["road", "estimate"],
+        required=False,
+        default="road",
+        help_text=(
+            "road: measure the chosen stops' detours on the road network (one extra "
+            "provider call, two at most). estimate: calibrated curve, no extra call."
+        ),
+    )
     format = serializers.ChoiceField(choices=["json", "html"], required=False, default="json")
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:

@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 
 def test_request_id_is_minted_and_echoed(client):
     r = client.get("/healthz")
@@ -54,3 +56,12 @@ def test_readyz_reports_missing_key(client, settings, monkeypatch):
     assert r.status_code == 503 and "ORS_API_KEY" in r.json()["reason"]
     settings.ORS_API_KEY = "k"
     assert client.get("/readyz").status_code == 200
+
+
+def test_the_suite_cannot_reach_the_network():
+    import httpx
+
+    from tests.conftest import NetworkBlocked
+
+    with pytest.raises((NetworkBlocked, httpx.ConnectError)):
+        httpx.get("https://api.heigit.org/", timeout=2)

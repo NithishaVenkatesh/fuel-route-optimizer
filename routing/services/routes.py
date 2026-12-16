@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 import numpy as np
+import numpy.typing as npt
 from django.core.cache import BaseCache
 
 from routing.geo.corridor import haversine_mi
@@ -48,11 +49,12 @@ class CallLog:
 
     geocode_calls: int = 0
     directions_calls: int = 0
+    matrix_calls: int = 0
     cache_hits: list[str] = field(default_factory=list)
 
     @property
     def external_calls(self) -> int:
-        return self.geocode_calls + self.directions_calls
+        return self.geocode_calls + self.directions_calls + self.matrix_calls
 
 
 def _key(*parts: object) -> str:
@@ -67,6 +69,7 @@ class RouteService:
     snap: SnapIndex
     daily_directions_budget: int = 1900
     daily_geocode_budget: int = 2900
+    daily_matrix_budget: int = 450
     wait_for_peer_s: float = 15.0
 
     # -- endpoints --------------------------------------------------------
@@ -176,6 +179,52 @@ class RouteService:
         log.directions_calls += 1
         return self.client.route(pts)
 
+    # -- road detours -----------------------------------------------------
+    def road_detours(
+        self, route: Route, stations: list[DetourQuery], log: CallLog
+    ) -> list[float | None]:
+        """Measured extra road miles for each station: out, and back onto the route.
+
+        For a station S at route mile p, with route points A and B either side,
+        detour = road(A->S) + road(S->B) - road(A->B). A and B sit far enough out
+        (3 mi + 1.5x the off-route distance) that the best way to S leaves the
+        route after A and rejoins before B. One matrix call covers up to
+        MATRIX_STATIONS stations: sources A+S, destinations S+B, so (2n)^2 cells.
+        Results are cached per station and stretch of road. None = not routable.
+        """
+        if len(stations) > MATRIX_STATIONS:
+            raise ValueError(f"at most {MATRIX_STATIONS} stations per matrix call")
+        cum = route_miles(route)
+        keys, gates = [], []
+        for q in stations:
+            reach = 3.0 + 1.5 * q.offroute_mi
+            a = point_at(route, cum, q.position_mi - reach)
+            b = point_at(route, cum, q.position_mi + reach)
+            gates.append((a, b))
+            keys.append(_key("detour", round(q.lat, 5), round(q.lon, 5), *_r3(a), *_r3(b)))
+        found = self.cache.get_many(keys)
+        todo = [i for i, k in enumerate(keys) if k not in found]
+        if todo:
+            n = len(todo)
+            pts = (
+                [gates[i][0] for i in todo]
+                + [(stations[i].lat, stations[i].lon) for i in todo]
+                + [gates[i][1] for i in todo]
+            )
+            self._spend("matrix", self.daily_matrix_budget)
+            log.matrix_calls += 1
+            m = self.client.matrix(pts, list(range(2 * n)), list(range(n, 3 * n)))
+            fresh: dict[str, float | None] = {}
+            for t, i in enumerate(todo):
+                a_s, s_b, a_b = m[t][t], m[n + t][n + t], m[t][n + t]
+                detour = None if None in (a_s, s_b, a_b) else max(0.0, a_s + s_b - a_b)  # type: ignore[operator]
+                fresh[keys[i]] = detour
+            self.cache.set_many(fresh, ROUTE_TTL_S)
+            found.update(fresh)
+        else:
+            log.cache_hits.append("detours")
+        return [found[k] for k in keys]
+
     # -- budget -----------------------------------------------------------
     def _spend(self, kind: str, limit: int) -> None:
         day = datetime.now(UTC).strftime("%Y%m%d")
@@ -188,6 +237,40 @@ class RouteService:
             used = 1
         if used > limit:
             raise BudgetExhausted(f"daily {kind} budget of {limit} calls is used up")
+
+
+MATRIX_STATIONS = 29  # (2 x 29)^2 = 3,364 cells, under the free tier's 3,500
+
+
+@dataclass(frozen=True, slots=True)
+class DetourQuery:
+    position_mi: float  # along the route
+    offroute_mi: float  # straight line
+    lat: float
+    lon: float
+
+
+def route_miles(route: Route) -> npt.NDArray[np.float64]:
+    """Cumulative miles at each vertex, scaled to the provider's road length."""
+    seg = haversine_mi(route.lat[:-1], route.lon[:-1], route.lat[1:], route.lon[1:])
+    total = float(seg.sum())
+    scale = route.distance_mi / total if total > 0 else 1.0
+    return np.concatenate([[0.0], np.cumsum(seg)]) * scale
+
+
+def point_at(route: Route, cum: npt.NDArray[np.float64], mi: float) -> tuple[float, float]:
+    """(lat, lon) on the route polyline at a given mile, clamped to its ends."""
+    mi = min(max(mi, 0.0), float(cum[-1]))
+    i = int(np.clip(np.searchsorted(cum, mi, side="right") - 1, 0, len(cum) - 2))
+    span = float(cum[i + 1] - cum[i])
+    f = (mi - float(cum[i])) / span if span > 0 else 0.0
+    lat = float(route.lat[i] + f * (route.lat[i + 1] - route.lat[i]))
+    lon = float(route.lon[i] + f * (route.lon[i + 1] - route.lon[i]))
+    return lat, lon
+
+
+def _r3(p: tuple[float, float]) -> tuple[float, float]:
+    return round(p[0], 3), round(p[1], 3)
 
 
 def _stitch(first: Route, second: Route) -> Route:

@@ -71,6 +71,7 @@ class OrsClient:
     directions_url: str
     geocode_url: str
     timeout_s: float = 10.0
+    matrix_url: str = ""
     transport: httpx.BaseTransport | None = None
     retry_base_s: float = 0.4
     rate_remaining: dict[str, int] = field(default_factory=dict)
@@ -109,6 +110,35 @@ class OrsClient:
             duration_s=float(summary.get("duration", 0.0)),
             warnings=warnings,
         )
+
+    # -- matrix -----------------------------------------------------------
+    def matrix(
+        self, points: list[tuple[float, float]], sources: list[int], destinations: list[int]
+    ) -> list[list[float | None]]:
+        """Road miles from each source to each destination; None where unroutable.
+
+        points: [(lat, lon), ...]. One call; the free tier allows
+        len(sources) * len(destinations) <= 3,500.
+        """
+        if not self.matrix_url:
+            raise Unavailable("matrix service is not configured")
+        body = {
+            "locations": [[lon, lat] for lat, lon in points],
+            "sources": sources,
+            "destinations": destinations,
+            "metrics": ["distance"],
+            "units": "mi",
+        }
+        data = self._send("POST", self.matrix_url, json=body, kind="matrix")
+        rows = data.get("distances")
+        if not isinstance(rows, list) or len(rows) != len(sources):
+            raise Unavailable("matrix returned no distances")
+        out: list[list[float | None]] = []
+        for row in rows:
+            if not isinstance(row, list) or len(row) != len(destinations):
+                raise Unavailable("matrix returned a malformed row")
+            out.append([None if v is None else float(v) for v in row])
+        return out
 
     # -- geocoding --------------------------------------------------------
     def geocode(self, text: str) -> GeocodeHit | None:

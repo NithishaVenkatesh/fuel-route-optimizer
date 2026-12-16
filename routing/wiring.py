@@ -22,6 +22,7 @@ def planner() -> Planner:
         directions_url=settings.ORS_DIRECTIONS_URL,
         geocode_url=settings.ORS_GEOCODE_URL,
         timeout_s=settings.ORS_TIMEOUT_S,
+        matrix_url=settings.ORS_MATRIX_URL,
     )
     routes = RouteService(
         client=client,
@@ -29,6 +30,7 @@ def planner() -> Planner:
         snap=SnapIndex.on_road(store.lat, store.lon, store.uncertainty_mi),
         daily_directions_budget=settings.ORS_DAILY_DIRECTIONS_BUDGET,
         daily_geocode_budget=settings.ORS_DAILY_GEOCODE_BUDGET,
+        daily_matrix_budget=settings.ORS_DAILY_MATRIX_BUDGET,
     )
     return Planner(
         routes=routes,
