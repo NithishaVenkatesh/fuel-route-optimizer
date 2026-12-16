@@ -486,9 +486,13 @@ def test_no_alternative_when_it_would_not_save_a_stop(client, make_planner):
     assert body["fuel_stops"] == [] and body["fewer_stops_alternative"] is None
 
 
-def test_never_more_than_three_provider_calls(client, make_planner, monkeypatch):
+def test_free_text_endpoints_leave_no_call_for_measuring_detours(client, make_planner, monkeypatch):
     # Free-text start and finish (2 geocodes) + the route = 3: no call left for
     # measuring detours, so the estimate is used and the response says so.
+    # (Detour measuring never pushes a request past 3. The route itself can: a trip
+    # over the provider's 6,000 km straight-line cap, which only Alaska trips reach,
+    # or an endpoint more than 350 m from any road. Those cases are tested in
+    # test_route_service.py.)
     from routing.upstream.ors import GeocodeHit
 
     ors = make_planner()
