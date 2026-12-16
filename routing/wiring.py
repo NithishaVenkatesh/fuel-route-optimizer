@@ -27,7 +27,7 @@ def planner() -> Planner:
     routes = RouteService(
         client=client,
         cache=django_cache,
-        snap=SnapIndex.on_road(store.lat, store.lon, store.uncertainty_mi),
+        snap=SnapIndex.on_road(store.lat, store.lon, store.method, store.uncertainty_mi),
         daily_directions_budget=settings.ORS_DAILY_DIRECTIONS_BUDGET,
         daily_geocode_budget=settings.ORS_DAILY_GEOCODE_BUDGET,
         daily_matrix_budget=settings.ORS_DAILY_MATRIX_BUDGET,

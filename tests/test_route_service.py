@@ -190,12 +190,18 @@ def test_budget_stops_calls_before_the_provider_does(cache):
     assert len(ors.route_calls) == 2
 
 
+def test_snap_keeps_junctions_and_forecourts_however_uncertain_the_station():
+    lat, lon = np.array([40.0, 40.1, 40.2, 40.3]), np.array([-90.0, -90.0, -90.0, -90.0])
+    methods = ["exit", "crossing", "override", "override"]
+    snap = SnapIndex.on_road(lat, lon, methods, np.array([3.2, 3.8, 0.1, 3.0]))
+    assert list(snap.lat) == [40.0, 40.1, 40.2]  # the imprecise override is dropped
+
+
 def test_snap_skips_town_centre_stations_and_the_failing_point_itself():
     # Casper, WY: a town-centre station sits exactly on the point that failed.
     lat = np.array([42.86663, 42.8501, 42.9])
     lon = np.array([-106.31308, -106.3252, -106.0])
-    unc = np.array([10.0, 0.1, 0.5])
-    snap = SnapIndex.on_road(lat, lon, unc)
+    snap = SnapIndex.on_road(lat, lon, ["town", "exit_poi", "exit"], np.array([7.8, 0.2, 3.2]))
     assert snap.nearest(42.86663, -106.31308) == (42.8501, -106.3252)
     # A precise station within the provider's 350 m radius would fail the same way.
     near = SnapIndex(np.array([42.8667, 42.8501]), np.array([-106.3131, -106.3252]))
