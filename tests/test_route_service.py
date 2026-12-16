@@ -141,9 +141,14 @@ def test_unroutable_endpoint_is_snapped_and_retried_once(cache):
     ors = FakeOrs(unroutable={lake})
     snap = SnapIndex(np.array([43.45]), np.array([-87.2]))
     log = CallLog()
-    service(ors, cache, snap=snap).route(Point(*lake, "lake", "coords"), IND, log)
+    svc = service(ors, cache, snap=snap)
+    route = svc.route(Point(*lake, "lake", "coords"), IND, log)
     assert log.directions_calls == 2
     assert ors.route_calls[1][0] == (43.45, -87.2)
+    assert any("start" in w and "mi away" in w for w in route.warnings)
+    # The cached copy says the same thing.
+    again = svc.route(Point(*lake, "lake", "coords"), IND, CallLog())
+    assert again.warnings == route.warnings
 
 
 def test_unroutable_with_nothing_nearby_propagates(cache):
@@ -162,3 +167,15 @@ def test_budget_stops_calls_before_the_provider_does(cache):
     with pytest.raises(BudgetExhausted):
         svc.route(Point(40, -90, "x", "coords"), IND, CallLog())
     assert len(ors.route_calls) == 2
+
+
+def test_snap_skips_town_centre_stations_and_the_failing_point_itself():
+    # Casper, WY: a town-centre station sits exactly on the point that failed.
+    lat = np.array([42.86663, 42.8501, 42.9])
+    lon = np.array([-106.31308, -106.3252, -106.0])
+    unc = np.array([10.0, 0.1, 0.5])
+    snap = SnapIndex.on_road(lat, lon, unc)
+    assert snap.nearest(42.86663, -106.31308) == (42.8501, -106.3252)
+    # A precise station within the provider's 350 m radius would fail the same way.
+    near = SnapIndex(np.array([42.8667, 42.8501]), np.array([-106.3131, -106.3252]))
+    assert near.nearest(42.86663, -106.31308) == (42.8501, -106.3252)

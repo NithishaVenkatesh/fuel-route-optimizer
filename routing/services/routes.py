@@ -18,7 +18,7 @@ import hashlib
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 import numpy as np
@@ -156,9 +156,20 @@ class RouteService:
             snapped = self.snap.nearest(*pts[i])
             if snapped is None:
                 raise
+            (lat0, lon0), (lat1, lon1) = pts[i], snapped
+            moved = float(
+                haversine_mi(np.array(lat0), np.array(lon0), np.array(lat1), np.array(lon1))
+            )
             pts = list(pts)
             pts[i] = snapped
-            return self._call_directions(pts, log)
+            route = self._call_directions(pts, log)
+            # Kept on the Route so a cached copy carries the same warning.
+            which = "start" if i == 0 else "finish" if i == len(pts) - 1 else f"point {i}"
+            note = (
+                f"no road within 350 m of the {which}; routed from the nearest "
+                f"on-road point {moved:.1f} mi away"
+            )
+            return replace(route, warnings=[*route.warnings, note])
 
     def _call_directions(self, pts: list[tuple[float, float]], log: CallLog) -> Route:
         self._spend("directions", self.daily_directions_budget)
