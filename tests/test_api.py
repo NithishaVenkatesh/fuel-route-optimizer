@@ -82,8 +82,9 @@ class StraightRoad:
 
     ACCESS_MI = 0.15
 
-    def __init__(self, fail=None, access=None, matrix_fail=None):
+    def __init__(self, fail=None, access=None, matrix_fail=None, ferries=()):
         self.fail = fail
+        self.ferries = tuple(ferries)  # vertex ranges of the 200-vertex road
         self.calls = 0
         self.matrix_calls: list[int] = []
         self.access = access or {}
@@ -106,14 +107,18 @@ class StraightRoad:
             for i in sources
         ]
 
-    def route(self, pts):
+    def route(self, pts, avoid_borders=False, avoid_ferries=False):
         self.calls += 1
         if self.fail:
             raise self.fail
         (a_lat, _a_lon), (b_lat, _b_lon) = pts[0], pts[-1]
         lat = np.linspace(a_lat, b_lat, 200)
         lon = np.full(200, LON)
-        return Route(lat, lon, distance_mi=abs(b_lat - a_lat) * MI_PER_DEG, duration_s=36000.0)
+        dist = abs(b_lat - a_lat) * MI_PER_DEG
+        ferry_mi = sum(b - a for a, b in self.ferries) / 199 * dist
+        return Route(
+            lat, lon, distance_mi=dist, duration_s=36000.0, ferries=self.ferries, ferry_mi=ferry_mi
+        )
 
     def geocode(self, text):
         return None

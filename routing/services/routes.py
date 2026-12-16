@@ -44,6 +44,12 @@ LOCK_TTL_S = 30
 SPLIT_ABOVE_GREAT_CIRCLE_MI = 5900 / 1.609344
 
 
+@dataclass(frozen=True)
+class RouteOptions:
+    stay_in_us: bool = False  # never cross a national border
+    avoid_ferries: bool = False  # never board a ferry
+
+
 class BudgetExhausted(Unavailable):
     """Our own daily cap on provider calls is used up (HTTP 503)."""
 
@@ -124,14 +130,26 @@ class RouteService:
         return point
 
     # -- route ------------------------------------------------------------
-    def route(self, a: Point, b: Point, log: CallLog) -> Route:
-        # ~100 m grid: nearby inputs share a cache entry.
-        key = _key("route", round(a.lat, 3), round(a.lon, 3), round(b.lat, 3), round(b.lon, 3))
+    def route(
+        self,
+        a: Point,
+        b: Point,
+        log: CallLog,
+        stay_in_us: bool = False,
+        avoid_ferries: bool = False,
+    ) -> Route:
+        opts = RouteOptions(stay_in_us, avoid_ferries)
+        # ~100 m grid: nearby inputs share a cache entry. "v2": routes now carry
+        # ferry and country spans, so older cached ones are not reused.
+        key = _key(
+            "route", "v2", round(a.lat, 3), round(a.lon, 3), round(b.lat, 3), round(b.lon, 3),
+            opts.stay_in_us, opts.avoid_ferries,
+        )  # fmt: skip
         cached = self.cache.get(key)
         if cached is not None:
             log.cache_hits.append("route")
             return cached  # type: ignore[no-any-return]
-        return self._single_flight(key, lambda: self._fetch_route(a, b, log), log)
+        return self._single_flight(key, lambda: self._fetch_route(a, b, log, opts), log)
 
     def _single_flight(self, key: str, fetch: Callable[[], Route], log: CallLog) -> Route:
         lock = key + ":lock"
@@ -154,7 +172,10 @@ class RouteService:
                 return self._single_flight(key, fetch, log)
         raise Unavailable("timed out waiting for a concurrent identical request")
 
-    def _fetch_route(self, a: Point, b: Point, log: CallLog) -> Route:
+    def _fetch_route(
+        self, a: Point, b: Point, log: CallLog, opts: RouteOptions | None = None
+    ) -> Route:
+        opts = opts or RouteOptions()
         pts = [(a.lat, a.lon), (b.lat, b.lon)]
         gc = float(
             haversine_mi(
@@ -164,14 +185,17 @@ class RouteService:
         if gc > SPLIT_ABOVE_GREAT_CIRCLE_MI:
             mid = self.snap.nearest((a.lat + b.lat) / 2, (a.lon + b.lon) / 2, max_mi=300)
             if mid is not None:
-                first = self._directions([pts[0], mid], log)
-                second = self._directions([mid, pts[1]], log)
+                first = self._directions([pts[0], mid], log, opts)
+                second = self._directions([mid, pts[1]], log, opts)
                 return _stitch(first, second)
-        return self._directions(pts, log)
+        return self._directions(pts, log, opts)
 
-    def _directions(self, pts: list[tuple[float, float]], log: CallLog) -> Route:
+    def _directions(
+        self, pts: list[tuple[float, float]], log: CallLog, opts: RouteOptions | None = None
+    ) -> Route:
+        opts = opts or RouteOptions()
         try:
-            return self._call_directions(pts, log)
+            return self._call_directions(pts, log, opts)
         except PointNotRoutable as exc:
             i = min(max(exc.index, 0), len(pts) - 1)
             snapped = self.snap.nearest(*pts[i])
@@ -183,7 +207,7 @@ class RouteService:
             )
             pts = list(pts)
             pts[i] = snapped
-            route = self._call_directions(pts, log)
+            route = self._call_directions(pts, log, opts)
             # Kept on the Route so a cached copy carries the same warning.
             which = "start" if i == 0 else "finish" if i == len(pts) - 1 else f"point {i}"
             note = (
@@ -192,10 +216,15 @@ class RouteService:
             )
             return replace(route, warnings=[*route.warnings, note])
 
-    def _call_directions(self, pts: list[tuple[float, float]], log: CallLog) -> Route:
+    def _call_directions(
+        self, pts: list[tuple[float, float]], log: CallLog, opts: RouteOptions | None = None
+    ) -> Route:
+        opts = opts or RouteOptions()
         self._spend("directions", self.daily_directions_budget)
         log.directions_calls += 1
-        return self.client.route(pts)
+        return self.client.route(
+            pts, avoid_borders=opts.stay_in_us, avoid_ferries=opts.avoid_ferries
+        )
 
     # -- road detours -----------------------------------------------------
     def road_detours(
@@ -292,10 +321,14 @@ def _r3(p: tuple[float, float]) -> tuple[float, float]:
 
 
 def _stitch(first: Route, second: Route) -> Route:
+    shift = len(first.lat) - 1  # the second half's first vertex is the first's last
     return Route(
         lat=np.concatenate([first.lat, second.lat[1:]]),
         lon=np.concatenate([first.lon, second.lon[1:]]),
         distance_mi=first.distance_mi + second.distance_mi,
         duration_s=first.duration_s + second.duration_s,
         warnings=[*first.warnings, *second.warnings],
+        ferries=(*first.ferries, *((a + shift, b + shift) for a, b in second.ferries)),
+        abroad=(*first.abroad, *((a + shift, b + shift, c) for a, b, c in second.abroad)),
+        ferry_mi=first.ferry_mi + second.ferry_mi,
     )

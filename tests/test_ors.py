@@ -247,3 +247,35 @@ def test_a_retried_call_is_charged_to_the_daily_budget_twice():
     with pytest.raises(BudgetExhausted):
         svc._call_directions([(41.8781, -87.6298), (39.7684, -86.1581)], CallLog())
     c.close()
+
+
+@respx.mock
+def test_route_reads_ferries_and_countries_and_sends_the_options(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    body["routes"][0]["extras"] = {
+        "waytype": {
+            "values": [[0, 5, 1], [5, 9, 9], [9, 20, 2]],
+            "summary": [{"value": 9.0, "distance": 16093.44}, {"value": 1.0, "distance": 1.0}],
+        },
+        "countryinfo": {"values": [[0, 3, 214], [3, 7, 35], [7, 9, 128], [9, 20, 214]]},
+    }
+    call = respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
+    r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)])
+    assert r.ferries == ((5, 9),) and r.ferry_mi == pytest.approx(10.0)
+    assert r.abroad == ((3, 7, "Canada"), (7, 9, "Mexico"))
+    assert r.driving_mi == pytest.approx(r.distance_mi - 10.0)
+    sent = json.loads(call.calls[0].request.content)
+    assert sent["extra_info"] == ["waytype", "countryinfo"] and "options" not in sent
+
+    client.route([(41.8781, -87.6298), (39.7684, -86.1581)], avoid_borders=True, avoid_ferries=True)
+    sent = json.loads(call.calls[1].request.content)
+    assert sent["options"] == {"avoid_borders": "all", "avoid_features": ["ferries"]}
+
+
+@respx.mock
+def test_route_without_extras_has_no_ferries_or_borders(client):
+    body = json.loads((FIX / "ors_chicago_indianapolis.json").read_text())
+    body["routes"][0].pop("extras", None)
+    respx.post(DIRECTIONS).mock(return_value=httpx.Response(200, json=body))
+    r = client.route([(41.8781, -87.6298), (39.7684, -86.1581)])
+    assert (r.ferries, r.abroad, r.ferry_mi) == ((), (), 0.0)

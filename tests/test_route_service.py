@@ -23,12 +23,14 @@ class FakeOrs:
         self.unroutable = set(unroutable)
         self.delay = delay
         self.route_calls: list[list[tuple[float, float]]] = []
+        self.avoid_borders: list[bool] = []
         self.geocode_calls: list[str] = []
         self._lock = threading.Lock()
 
-    def route(self, pts):
+    def route(self, pts, avoid_borders=False, avoid_ferries=False):
         with self._lock:
             self.route_calls.append(list(pts))
+            self.avoid_borders.append(avoid_borders)
         time.sleep(self.delay)
         for i, p in enumerate(pts):
             if p in self.unroutable:
@@ -269,3 +271,12 @@ def test_too_many_stations_for_one_call_is_refused(cache):
     q = [DetourQuery(1.0 + i, 0.05, 40.0 + i / 100, -89.999) for i in range(MATRIX_STATIONS + 1)]
     with pytest.raises(ValueError):
         service(MatrixOrs(), cache).road_detours(straight_route(), q, CallLog())
+
+
+def test_stay_in_us_reaches_the_provider_and_is_cached_separately(cache):
+    ors = FakeOrs()
+    svc = service(ors, cache)
+    svc.route(CHI, IND, CallLog())
+    svc.route(CHI, IND, CallLog(), stay_in_us=True)
+    svc.route(CHI, IND, CallLog(), stay_in_us=True)  # cached
+    assert ors.avoid_borders == [False, True]

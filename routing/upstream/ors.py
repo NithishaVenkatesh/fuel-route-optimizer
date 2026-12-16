@@ -49,6 +49,15 @@ class RouteTooLong(UpstreamError):
     """Route exceeds the provider's distance limit (ORS 2004)."""
 
 
+# ORS extra_info codes. waytype 9 is a ferry; countryinfo ids come from the borders
+# data ORS is built with (214 is the US).
+FERRY_WAYTYPE = 9
+US_COUNTRY_ID = 214
+COUNTRY_NAMES = {35: "Canada", 128: "Mexico"}
+
+Span = tuple[int, int]  # [from, to] vertex indices into the geometry
+
+
 @dataclass(frozen=True)
 class Route:
     lat: npt.NDArray[np.float64]
@@ -56,6 +65,14 @@ class Route:
     distance_mi: float
     duration_s: float
     warnings: list[str] = field(default_factory=list)
+    ferries: tuple[Span, ...] = ()  # stretches crossed by ferry
+    abroad: tuple[tuple[int, int, str], ...] = ()  # (from, to, country) outside the US
+    ferry_mi: float = 0.0
+
+    @property
+    def driving_mi(self) -> float:
+        """Miles driven, i.e. that burn fuel: the route less its ferry crossings."""
+        return self.distance_mi - self.ferry_mi
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,14 +108,36 @@ class OrsClient:
         self._http.close()
 
     # -- directions -------------------------------------------------------
-    def route(self, points: list[tuple[float, float]]) -> Route:
-        """points: [(lat, lon), ...] start, optional vias, finish."""
-        body = {
+    def route(
+        self,
+        points: list[tuple[float, float]],
+        avoid_borders: bool = False,
+        avoid_ferries: bool = False,
+    ) -> Route:
+        """points: [(lat, lon), ...] start, optional vias, finish.
+
+        avoid_borders: never cross a national border. Detroit to Buffalo is then 359 mi
+        through Ohio and Pennsylvania instead of 255 mi through Ontario.
+        avoid_ferries: never board a ferry. Cape May to Lewes is then 170 mi by road
+        instead of 24 mi with 16 of them on the ferry.
+
+        The same call returns which stretches are ferries and which are outside the US
+        (extra_info waytype and countryinfo), so neither costs an extra call.
+        """
+        body: dict[str, Any] = {
             "coordinates": [[lon, lat] for lat, lon in points],
             "instructions": False,
             "elevation": False,
             "geometry_simplify": False,
+            "extra_info": ["waytype", "countryinfo"],
         }
+        options: dict[str, Any] = {}
+        if avoid_borders:
+            options["avoid_borders"] = "all"
+        if avoid_ferries:
+            options["avoid_features"] = ["ferries"]
+        if options:
+            body["options"] = options
         data = self._send("POST", self.directions_url, json=body, kind="directions")
         routes = data.get("routes") or []
         if not routes:
@@ -107,12 +146,30 @@ class OrsClient:
         lat, lon = polyline.decode(r["geometry"])
         summary = r.get("summary", {})
         warnings = [w.get("message", "") for w in r.get("warnings", [])]
+        extras = r.get("extras") or {}
+        waytype = extras.get("waytype") or {}
+        ferries = tuple(
+            (int(a), int(b)) for a, b, v in waytype.get("values", []) if int(v) == FERRY_WAYTYPE
+        )
+        ferry_m = sum(
+            float(s.get("distance", 0.0))
+            for s in waytype.get("summary", [])
+            if int(s.get("value", -1)) == FERRY_WAYTYPE
+        )
+        abroad = tuple(
+            (int(a), int(b), COUNTRY_NAMES.get(int(v), "another country"))
+            for a, b, v in (extras.get("countryinfo") or {}).get("values", [])
+            if int(v) != US_COUNTRY_ID
+        )
         return Route(
             lat=lat,
             lon=lon,
             distance_mi=float(summary.get("distance", 0.0)) / METERS_PER_MILE,
             duration_s=float(summary.get("duration", 0.0)),
             warnings=warnings,
+            ferries=ferries,
+            abroad=abroad,
+            ferry_mi=ferry_m / METERS_PER_MILE,
         )
 
     # -- matrix -----------------------------------------------------------
