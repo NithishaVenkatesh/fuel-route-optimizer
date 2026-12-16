@@ -82,6 +82,35 @@ def test_city_state(text):
     assert isinstance(p, Point) and p.source == "place"
 
 
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        ("Chicago IL", "Chicago, IL"),
+        ("Chicago, Illinois", "Chicago, IL"),
+        ("chicago illinois", "chicago, IL"),
+        ("Chicago, IL 60601", "Chicago, IL"),
+        ("Chicago, IL 60601-1234", "Chicago, IL"),
+        ("Chicago IL USA", "Chicago, IL"),
+        ("Austin, TX, U.S.A.", "Austin, TX"),
+        ("New York NY", "New York, NY"),
+        ("New York, New York", "New York, NY"),
+        ("Salt Lake City UT", "Salt Lake City, UT"),
+        ("Kansas City Kansas", "Kansas City, KS"),
+        ("Washington, District of Columbia", "Washington, DC"),
+        ("McAllen TX", "McAllen, TX"),
+    ],
+)
+def test_more_city_state_forms_resolve_offline(text, label):
+    p = parse_endpoint(text)
+    assert isinstance(p, Point) and p.source == "place" and p.label == label
+
+
+def test_city_state_forms_agree():
+    a, b = parse_endpoint("Chicago, IL"), parse_endpoint("chicago illinois 60601")
+    assert isinstance(a, Point) and isinstance(b, Point)
+    assert (a.lat, a.lon) == (b.lat, b.lon)
+
+
 def test_city_state_disambiguates():
     il = parse_endpoint("Springfield, IL")
     mo = parse_endpoint("Springfield, MO")
@@ -95,6 +124,9 @@ def test_city_state_disambiguates():
         "1600 Pennsylvania Ave NW, Washington, DC 20500",
         "Springfield",
         "Nowhereville, TX",
+        "Nowhereville TX",
+        "West Virginia",
+        "123 Main St Chicago IL",
     ],
 )
 def test_everything_else_goes_to_the_geocoder(text):
