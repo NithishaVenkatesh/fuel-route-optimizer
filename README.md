@@ -18,6 +18,11 @@
 [![Docker](https://img.shields.io/badge/docker-ready-2496ed?logo=docker&logoColor=white)](#run-with-docker)
 [![Routing](https://img.shields.io/badge/routing-openrouteservice-e2001a)](https://openrouteservice.org/)
 
+**Live:** [API docs](https://fuel-route-optimizer-9euc.onrender.com/api/docs) ·
+[LA → NYC as a map](https://fuel-route-optimizer-9euc.onrender.com/api/v1/route?start=Los%20Angeles,%20CA&finish=New%20York,%20NY&format=html) ·
+[the same as JSON](https://fuel-route-optimizer-9euc.onrender.com/api/v1/route?start=Los%20Angeles,%20CA&finish=New%20York,%20NY)
+<br><sub>Free hosting: the first request after 15 idle minutes wakes the server (about a minute).</sub>
+
 [Quick start](#quick-start) ·
 [API docs](#api-documentation-swagger) ·
 [Architecture](#architecture) ·
@@ -111,6 +116,23 @@ docker compose up --build        # API on :8000 + Redis for the shared cache
 The image runs gunicorn (2 workers × 8 threads) as a non-root user and loads the station
 data before it forks. It has a `HEALTHCHECK`. CI builds the image and checks that it
 starts and reports healthy.
+
+### Deploy to Render
+
+The live instance runs on Render's free tier from the same Dockerfile, redeploying on
+every push to `main`.
+
+| Setting | Value |
+|---|---|
+| Runtime | Docker (`./Dockerfile`), plan `free`, health check `/healthz` |
+| `ORS_API_KEY` | your key (secret) |
+| `DJANGO_SECRET_KEY` | a random string (secret) |
+| `DJANGO_ALLOWED_HOSTS` | `.onrender.com` |
+| `WEB_CONCURRENCY` | `1`: each worker holds ~220 MB of data, and the free tier has 512 MB |
+| `PORT` | `8000` |
+
+Any host that runs a container works the same way: the image takes its worker count
+and port from `WEB_CONCURRENCY` and `PORT`.
 
 ---
 
